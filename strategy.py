@@ -2,39 +2,42 @@
 Mathematical scoring + shortlist generation.
 
 Scans the configured universe (default: config.SCAN_UNIVERSE, i.e. the
-Nifty 100 plus Gold/Silver) and scores every ticker. The shortlist is the
-SHORTLIST_MAX_SIZE highest-scoring Nifty 100 stocks PLUS Gold and Silver
-(TATAGOLD.NS / TATASILV.NS), which are always included regardless of score.
+Nifty 100 + Nifty Midcap 150 plus Gold/Silver) and scores every ticker. The
+shortlist is the SHORTLIST_MAX_SIZE highest-scoring stocks PLUS Gold and
+Silver (TATAGOLD.NS / TATSILV.NS), which are always included regardless of
+score.
 
-SCORE FORMULA (max 105, computed in score_setup()):
+SCORE FORMULA (max 100, computed in score_setup()):
 
-  1. Fibonacci proximity (max SCORE_FIB_KEY_LEVEL = 30):
-       30 pts if price is within FIB_PROXIMITY_PCT of a KEY level (50%/61.8%)
-       15 pts (SCORE_FIB_OTHER_LEVEL) if within FIB_PROXIMITY_PCT of any
+  1. Fibonacci proximity (max SCORE_FIB_KEY_LEVEL = 10):
+       10 pts if price is within FIB_PROXIMITY_PCT of a KEY level (50%/61.8%)
+       5 pts (SCORE_FIB_OTHER_LEVEL) if within FIB_PROXIMITY_PCT of any
             other level (0%/23.6%/38.2%/100%)
         0 pts otherwise (mutually exclusive - only the nearest level counts)
 
-  2. RSI recovering (max SCORE_RSI_EXTREME = 20):
+  2. RSI recovering (max SCORE_RSI_EXTREME = 25):
        Scores ONLY when RSI(14) < 50 AND rising vs. the previous session -
        a low-but-still-falling RSI is not a confirmed reversal, so it earns
        nothing; the "rising" check is a gate, not its own graduated factor.
        Once gated in, the point value is driven by the RSI snapshot itself:
-       full 20 pts at RSI <= RSI_OVERSOLD, tapering linearly to 0 pts as RSI
+       full 25 pts at RSI <= RSI_OVERSOLD, tapering linearly to 0 pts as RSI
        approaches 50 - so the snapshot value (how oversold) carries most of
        the weight, and direction only confirms whether it counts at all.
         0 pts if RSI >= 50, or if RSI < 50 but still falling
 
-  3. MACD confirmed bullish crossover (max SCORE_MACD_PROXIMITY = 28):
+  3. MACD bullish crossover (max SCORE_MACD_PROXIMITY = 30):
        Scores ONLY when MACD has ACTUALLY crossed above its Signal line
        within the last MACD_CROSSOVER_LOOKBACK_DAYS sessions - "converging
        toward" a crossover that hasn't happened yet is a prediction, not a
        confirmed reversal, so it earns nothing (same confirm-don't-predict
-       principle as RSI above). Full 28 pts for a crossover today, tapering
+       principle as RSI above). Full 30 pts for a crossover today, tapering
        linearly to 0 pts the further back (up to the lookback window) it
        occurred - a fresher confirmation carries more weight.
-        0 pts if no bullish crossover occurred in that window
+        15 pts (SCORE_MACD_EARLY) instead if there is no crossover yet but
+            MACD is below Signal and the histogram rose over 5 sessions
+       0 pts otherwise
 
-  4. Swing potential (max SCORE_SWING_POTENTIAL = 20):
+  4. Swing potential (max SCORE_SWING_POTENTIAL = 30):
        Independent of whether RSI/MACD are confirming a reversal right now -
        asks whether the stock is even CAPABLE of a worthwhile (7-8%+) swing
        move. Graduated (not gated), blending two things: room between
@@ -44,16 +47,17 @@ SCORE FORMULA (max 105, computed in score_setup()):
        secondary "track record" check). Full credit at/above SWING_TARGET_PCT,
        scaling down below that.
 
-  5. Sector trend alignment (max SCORE_SECTOR_TREND = 7, small/secondary):
-       7 pts if the stock's bullish bias (from an RSI-recovering or
+  5. Sector trend alignment (max SCORE_SECTOR_TREND = 5, small/secondary):
+       5 pts if the stock's bullish bias (from an RSI-recovering or
             confirmed-MACD-crossover signal) is confirmed by its sector's
             average SECTOR_TREND_LOOKBACK_DAYS-day return also moving up by
             at least SECTOR_TREND_THRESHOLD
         0 pts otherwise (neutral bias, or sector trend too small/opposing)
 
-  Maximum = 30 + 20 + 28 + 20 + 7 = 105. Fibonacci (key level) and MACD
-  confirmed crossover are the two largest components - the primary drivers
-  of the score. Volume is NOT scored (see score_setup) - it's shown as
+  Maximum = 10 + 25 + 30 + 30 + 5 = 100. MACD crossover and swing potential
+  are the two largest components - the primary drivers of the score.
+  Fibonacci is deliberately small (see the SCORE_* comment in config.py for
+  the backtest behind that). Volume is NOT scored (see score_setup) - it's shown as
   descriptive context only, since a volume spike with no RSI/MACD signal
   behind it was letting weak setups qualify for the shortlist on volume
   alone.
@@ -121,7 +125,7 @@ def score_setup(analysis, sector_trend_pct):
     macd_score = 0
     sector_score = 0
 
-    # --- Fibonacci proximity (max 30) -------------------------------------
+    # --- Fibonacci proximity (max SCORE_FIB_KEY_LEVEL) -------------------------------------
     if analysis["fib_distance_pct"] <= config.FIB_PROXIMITY_PCT:
         level_name = analysis["nearest_fib_level"]
         level_pct = float(level_name.strip("%")) / 100
@@ -303,7 +307,7 @@ def score_setup(analysis, sector_trend_pct):
             "- no unusual surge."
         )
 
-    # --- Sector trend alignment (max 10, small/secondary factor) -----------------
+    # --- Sector trend alignment (max SCORE_SECTOR_TREND, small/secondary factor) -----------------
     sector = analysis["sector"]
     lookback = config.SECTOR_TREND_LOOKBACK_DAYS
     if bias == "bullish" and sector_trend_pct >= config.SECTOR_TREND_THRESHOLD:
@@ -384,12 +388,12 @@ def compute_market_regime(index_return, pct_sectors_positive):
 def generate_shortlist(tickers=None, progress_callback=None):
     """
     Scans `tickers` (defaults to config.SCAN_UNIVERSE, i.e. the Nifty 100
-    plus Gold/Silver), scores every one, and returns
+    + Midcap 150 plus Gold/Silver), scores every one, and returns
     (shortlist_df, sector_trend_df).
 
     shortlist_df is sorted by score (highest first). It's the top
-    SHORTLIST_MAX_SIZE Nifty 100 stocks by score, PLUS Gold (TATAGOLD.NS)
-    and Silver (TATASILV.NS), which are always included regardless of
+    SHORTLIST_MAX_SIZE stocks by score, PLUS Gold (TATAGOLD.NS)
+    and Silver (TATSILV.NS), which are always included regardless of
     score. Setups scoring below SHORTLIST_MIN_SCORE that are only included
     to fill out the stock portion of the list get an extra
     "weaker/exploratory setup" note; Gold/Silver get a "tracked

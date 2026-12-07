@@ -169,19 +169,24 @@ SWING_TRACK_RECORD_WEIGHT = 0.4        # weight on median historical up-leg size
 # ---------------------------------------------------------------------------
 # Shortlist Tab
 # ---------------------------------------------------------------------------
-# Score weights sum to 105 for the best-case combination:
-#   key Fib (30) + RSI recovering (20) + confirmed MACD crossover (28)
-#   + swing potential (20) + sector trend (7) = 105
-# Fibonacci and MACD are primary drivers; sector trend is secondary by design.
+# Score weights sum to 100 for the best-case combination:
+#   key Fib (10) + RSI recovering (25) + confirmed MACD crossover (30)
+#   + swing potential (30) + sector trend (5) = 100
+# MACD crossover and swing potential are the primary drivers, then RSI
+# recovery. Fibonacci was cut from 25 to 10 after a Dec 2026 point-in-time
+# backtest (185 dates, 2022-12..2026-09): stocks sitting on a Fib level
+# lagged the universe over the next 63 sessions, and the lower Fib weight
+# improved the top-13's excess return in both halves of the period.
+# Sector trend is secondary by design.
 # Volume is NOT scored (shown as context only, see strategy.score_setup).
-SCORE_FIB_KEY_LEVEL = 30
-SCORE_FIB_OTHER_LEVEL = 15
-SCORE_RSI_EXTREME = 20
-SCORE_MACD_PROXIMITY = 28              # confirmed crossover (tapered + extension-discounted)
-SCORE_MACD_EARLY = 14                  # still below Signal but converging - early/watch, half weight
+SCORE_FIB_KEY_LEVEL = 10
+SCORE_FIB_OTHER_LEVEL = 5              # half of a key level
+SCORE_RSI_EXTREME = 25
+SCORE_MACD_PROXIMITY = 30              # confirmed crossover (tapered + extension-discounted)
+SCORE_MACD_EARLY = 15                  # still below Signal but converging - early/watch, half weight
 SCORE_VOLUME = 15
-SCORE_SWING_POTENTIAL = 20
-SCORE_SECTOR_TREND = 7
+SCORE_SWING_POTENTIAL = 30
+SCORE_SECTOR_TREND = 5
 
 SHORTLIST_MAX_SIZE = 13
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
@@ -406,16 +411,17 @@ NIFTY_SMALLCAP_50_TICKERS = [
     "HINDCOPPER.NS",
 ]
 
-# TATASILV.NS has no Yahoo Finance data; SILVERBEES.NS (Nippon India Silver
-# ETF, the most liquid silver ETF on NSE) is used instead.
-GOLD_SILVER_TICKERS = ["TATAGOLD.NS", "SILVERBEES.NS"]
+# Tata Gold ETF / Tata Silver ETF. Note the silver ETF's NSE symbol is
+# TATSILV (no "A") - "TATASILV.NS" returns no data from Yahoo Finance.
+# Both have Yahoo history only from Jan 2024 onwards.
+GOLD_SILVER_TICKERS = ["TATAGOLD.NS", "TATSILV.NS"]
 
-# Full scan universe (300 tickers = Nifty 100 + Midcap 150 + Smallcap 50,
-# three disjoint official NSE tiers, + Gold/Silver). Gold/Silver are always
+# Full scan universe (250 tickers = Nifty 100 + Midcap 150, two disjoint
+# official NSE tiers, + Gold/Silver). NIFTY_SMALLCAP_50_TICKERS above is kept
+# defined but deliberately NOT scanned. Gold/Silver are always
 # included in the shortlist regardless of score (see strategy.generate_shortlist).
 SCAN_UNIVERSE = (
-    NIFTY_100_TICKERS + NIFTY_MIDCAP_150_TICKERS + NIFTY_SMALLCAP_50_TICKERS
-    + GOLD_SILVER_TICKERS
+    NIFTY_100_TICKERS + NIFTY_MIDCAP_150_TICKERS + GOLD_SILVER_TICKERS
 )
 
 # Sector classification — drives the sector-trend scoring component.

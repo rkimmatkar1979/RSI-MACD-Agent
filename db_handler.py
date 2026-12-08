@@ -1216,3 +1216,27 @@ def get_shadow_picks():
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to fetch shadow_picks: {e}")
         return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+
+
+def get_shadow_picks_near(scan_date, max_days_back=4):
+    """
+    Shadow picks recorded for the latest shadow scan_date on or before
+    `scan_date` (YYYY-MM-DD) and at most `max_days_back` calendar days
+    earlier - the shadow log is keyed by the price data's last bar date,
+    which can trail the app's scan date (e.g. a weekend scan). Empty
+    DataFrame (with columns) if none.
+    """
+    try:
+        lo = (pd.Timestamp(scan_date) - pd.Timedelta(days=max_days_back)).strftime("%Y-%m-%d")
+        with get_connection() as conn:
+            d = conn.execute(
+                "SELECT MAX(scan_date) AS d FROM shadow_picks WHERE scan_date <= ? AND scan_date >= ?",
+                (str(scan_date), lo),
+            ).fetchone()
+            if d is None or d["d"] is None:
+                return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+            rows = conn.execute("SELECT * FROM shadow_picks WHERE scan_date = ?", (d["d"],)).fetchall()
+        return pd.DataFrame([dict(r) for r in rows]) if rows else pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch shadow_picks near {scan_date}: {e}")
+        return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)

@@ -15,3 +15,6 @@ trading_agent.db
 # Predictions tab has something to show without requiring a fresh run.
 ml/data/
 ml/models/*.joblib
+
+# Auto-scan lock (scheduler.py, 2-minute TTL)
+.auto_scan.lock

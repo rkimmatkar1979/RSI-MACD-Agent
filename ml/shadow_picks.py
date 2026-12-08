@@ -75,16 +75,22 @@ def _price_features(df):
 
 
 def _analyze(ticker):
-    a = ta_engine.analyze_ticker(ticker)
-    if a is None:
+    # Isolated per ticker: one bad symbol / failed download must not abort
+    # the whole ex.map() in build_snapshot (an exception there would).
+    try:
+        a = ta_engine.analyze_ticker(ticker)
+        if a is None:
+            return None
+        df = ta_engine.fetch_data(ticker)
+        if df is None:
+            return None
+        a = dict(a)
+        a.update(_price_features(df))
+        a["scan_date"] = str(df.index[-1].date())
+        return a
+    except Exception as e:
+        print(f"[shadow_picks] skipped {ticker}: {e}")
         return None
-    df = ta_engine.fetch_data(ticker)
-    if df is None:
-        return None
-    a = dict(a)
-    a.update(_price_features(df))
-    a["scan_date"] = str(df.index[-1].date())
-    return a
 
 
 def build_snapshot(tickers=None):
@@ -149,8 +155,12 @@ def _percentile_score(d):
             + config.SCORE_SECTOR_TREND * rk(d["sector10"], bullish))
 
 
-def pick_variants(d):
-    """Returns {variant: DataFrame of top-N rows with a 'shadow_score' column}."""
+def pick_variants(d, return_ranked=False):
+    """
+    Returns {variant: DataFrame of top-N rows with a 'shadow_score' column}.
+    With return_ranked=True also returns the ML-ranked frame (for the full
+    70/30 ranking saved to shadow_ranks - display only).
+    """
     n = config.SHORTLIST_MAX_SIZE
     d = _ml_rank(d)
     pool = d[d["ml_rank"].notna()]
@@ -158,27 +168,54 @@ def pick_variants(d):
            "blend_70": pool.assign(shadow_score=0.7 * pool["live"] + 0.3 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "blend_50": pool.assign(shadow_score=0.5 * pool["live"] + 0.5 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "percentile": d.assign(shadow_score=_percentile_score(d)).nlargest(n, "shadow_score")}
-    return out
+    return (out, d) if return_ranked else out
 
 
-def log_todays_picks(tickers=None):
+def _full_ranks(d, scan_date):
+    """Every dip-pool stock's 70/30 combined score and rank (same formula/tie-break as blend_70's top N)."""
+    pool = d[d["ml_rank"].notna()].copy()
+    pool["blend70_score"] = 0.7 * pool["live"] + 0.3 * pool["ml_rank"]
+    pool = pool.sort_values("blend70_score", ascending=False, kind="stable")
+    return [{"scan_date": scan_date, "ticker": r["ticker"], "live_score": r["live"], "ml_rank": r["ml_rank"],
+             "blend70_score": r["blend70_score"], "blend70_rank": i, "pool_size": len(pool)}
+            for i, (_, r) in enumerate(pool.iterrows(), start=1)]
+
+
+def log_todays_picks(tickers=None, run_key=None):
+    """
+    Logs today's four shadow top-15 lists plus the full 70/30 ranking.
+    run_key (the app's scan_date) records running/done/failed in
+    shadow_runs so the Shortlist knows when ML results are ready.
+    """
     db_handler.init_db()
+    if run_key:
+        db_handler.set_shadow_run(run_key, "running")
     d = build_snapshot(tickers)
     if d.empty:
         print("[shadow_picks] no data, nothing logged")
+        if run_key:
+            db_handler.set_shadow_run(run_key, "failed", message="no price data loaded")
         return 0
     scan_date = d["scan_date"].max()
     if db_handler.has_shadow_picks_for(scan_date):
         print(f"[shadow_picks] {scan_date} already logged")
+        if run_key:
+            db_handler.set_shadow_run(run_key, "done", shadow_scan_date=scan_date)
         return 0
     now = datetime.now().isoformat(timespec="seconds")
     rows = []
-    for variant, t in pick_variants(d).items():
+    variants, ranked = pick_variants(d, return_ranked=True)
+    # Ranks first: the picks rows are what has_shadow_picks_for() checks, so
+    # if ranks fail the whole date can simply be re-logged later.
+    db_handler.save_shadow_ranks(_full_ranks(ranked, scan_date))
+    for variant, t in variants.items():
         for rank, (_, r) in enumerate(t.iterrows(), start=1):
             rows.append({"scan_date": scan_date, "variant": variant, "rank": rank, "ticker": r["ticker"],
                          "score": r["shadow_score"], "live_score": r["live"], "close": r["close"],
                          "created_at": now})
     db_handler.save_shadow_picks(rows)
+    if run_key:
+        db_handler.set_shadow_run(run_key, "done", shadow_scan_date=scan_date)
     print(f"[shadow_picks] logged {len(rows)} picks for {scan_date}")
     return len(rows)
 
@@ -262,13 +299,26 @@ def evaluate(picks=None):
     return pd.DataFrame(summ), det
 
 
+# One shadow run at a time per process: a second scan finishing while the
+# first run is still going just skips (rows are also INSERT OR IGNORE, so a
+# race could never write duplicates anyway).
+_run_lock = threading.Lock()
+
+
 def _safe_log(**kwargs):
+    if not _run_lock.acquire(blocking=False):
+        print("[shadow_picks] a run is already in progress - skipped")
+        return
     try:
         log_todays_picks(**kwargs)
-    except Exception:
+    except Exception as e:
         import traceback
         print("[shadow_picks] background run failed:")
         traceback.print_exc()
+        if kwargs.get("run_key"):
+            db_handler.set_shadow_run(kwargs["run_key"], "failed", message=str(e))
+    finally:
+        _run_lock.release()
 
 
 def run_in_background(**kwargs):

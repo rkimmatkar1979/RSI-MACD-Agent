@@ -1009,19 +1009,185 @@ def _load_shadow_report():
         return pd.DataFrame(), pd.DataFrame()
 
 
+VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict card judges anything
+VERDICT_GOAL_TRADES = 100
+DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
+
+
+def _verdict_numbers(detail):
+    """Per-variant finished-trade stats for the ML tab verdict card (from ml.shadow_picks.evaluate's detail)."""
+    out = {}
+    if detail is None or detail.empty or not {"variant", "window_done", "net_ret"} <= set(detail.columns):
+        detail = pd.DataFrame(columns=["variant", "window_done", "net_ret"])
+    for v in ("live", "blend_70", "blend_50"):
+        g = detail[(detail["variant"] == v) & (detail["window_done"] == True)]  # noqa: E712 (NaN-safe)
+        n = len(g)
+        deep = int((g["net_ret"] < DEEP_LOSS).sum()) if n else 0
+        out[v] = {"n": n,
+                  "rs_per_100": float(g["net_ret"].mean() * 1e6) if n else None,
+                  "deep": deep,
+                  "deep_per_100": deep / n * 100 if n else None}
+    return out
+
+
+def _render_ml_verdict_card(detail):
+    """Top-of-tab scoreboard: does 70/30 or 50/50 beat Live on BOTH money and fewer deep losers?"""
+    names = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50"}
+    nums = _verdict_numbers(detail)
+    resolved = min(x["n"] for x in nums.values())
+    with st.container(border=True):
+        st.markdown("#### 🏁 Verdict: live score vs live + ML")
+        st.markdown(f"**Completed Trades: {resolved} / {VERDICT_GOAL_TRADES}** "
+                    "(full 63-trading-day window passed; one scan a week; counted per list)")
+        st.progress(min(resolved / VERDICT_GOAL_TRADES, 1.0))
+        cols = st.columns(3)
+        for col, (v, label) in zip(cols, names.items()):
+            x = nums[v]
+            with col:
+                st.markdown(f"**{label}**")
+                st.metric("Net profit per 100 trades (₹10k each)",
+                          f"₹{x['rs_per_100']:,.0f}" if x["rs_per_100"] is not None else "—")
+                st.metric("Deep Losers (>15% down)",
+                          f"{x['deep']}" + (f"  ({x['deep_per_100']:.1f} per 100)" if x["n"] else ""))
+                st.caption(f"{x['n']} finished trades")
+        if resolved < VERDICT_MIN_TRADES:
+            st.info(f"⏳ Collecting data (need {VERDICT_MIN_TRADES}+ finished trades). "
+                    "A trade finishes 63 trading days (about 3 months) after its scan.")
+            return
+        live = nums["live"]
+        winners = [names[v] for v in ("blend_70", "blend_50")
+                   if nums[v]["rs_per_100"] > live["rs_per_100"]
+                   and nums[v]["deep_per_100"] < live["deep_per_100"]]
+        if winners:
+            st.success(f"✅ {' and '.join(winners)} beat{'s' if len(winners) == 1 else ''} the live score on BOTH "
+                       "net profit and fewer deep losers. Worth considering — but still check it holds "
+                       "as more trades finish.")
+        else:
+            st.warning("❌ Neither blend beats the live score on BOTH net profit and fewer deep losers. "
+                       "Keep using the live score alone.")
+
+
 @st.cache_data(ttl=300, show_spinner=False)
-def _load_combined_picks(scan_date):
-    """Shadow-tracked lists (ml/shadow_picks.py) for this scan date - cached 5 min."""
+def _load_combined_picks(scan_date, token=""):
+    """
+    Shadow-tracked lists (ml/shadow_picks.py) for this scan date - cached 5
+    min. `token` changes when the background ML run finishes (see
+    _ml_state), so a freshly-finished run is never hidden behind a cached
+    empty result.
+    """
     return db_handler.get_shadow_picks_near(scan_date)
 
 
-def _render_combined_picks(scan_date, signals_df):
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_shadow_ranks(shadow_scan_date):
+    """Full 70/30 ranking for one shadow date - written once, never changes, so cached 1h."""
+    return db_handler.get_shadow_ranks(shadow_scan_date)
+
+
+ML_STALL_MINUTES = 20      # a "running" ML job older than this is treated as failed
+ML_FRESH_SCAN_MINUTES = 10  # no ML record yet but the scan is this recent -> still computing
+
+
+def _ml_state(scan_date, scan_ts):
+    """
+    Where the background ML-2 / 70-30 run stands for this scan (read fresh
+    every call - one tiny row). Returns dict with:
+      status   'ready' | 'computing' | 'failed' | 'none'
+      picks    shadow_picks rows for this scan (all variants)
+      ranks    full 70/30 ranking (empty for runs logged before it existed)
+      token    cache key that changes when the run's state changes
+    """
+    now = pd.Timestamp.now()
+    run = db_handler.get_shadow_run(scan_date)
+    status, token = "none", ""
+    if run is not None:
+        token = f"{run['status']}|{run['updated_at']}"
+        if run["status"] == "done":
+            status = "ready"
+        elif run["status"] == "failed":
+            status = "failed"
+        else:
+            age_min = (now - pd.Timestamp(run["updated_at"])).total_seconds() / 60
+            status = "computing" if age_min < ML_STALL_MINUTES else "failed"
+    picks = _load_combined_picks(str(scan_date), token)
+    if status == "none":
+        if not picks.empty:
+            status = "ready"  # logged before run tracking existed
+        elif scan_ts:
+            try:
+                age_min = (now - pd.Timestamp(scan_ts)).total_seconds() / 60
+                if age_min < ML_FRESH_SCAN_MINUTES:
+                    status = "computing"
+            except (ValueError, TypeError):
+                pass
+    if status == "ready" and picks.empty:
+        status = "none"
+    ranks = (_load_shadow_ranks(str(picks["scan_date"].iloc[0]))
+             if status == "ready" else pd.DataFrame(columns=db_handler.SHADOW_RANKS_COLUMNS))
+    return {"status": status, "picks": picks, "ranks": ranks, "token": token,
+            "message": (run or {}).get("message") or ""}
+
+
+def _ml_info_for(ticker, ml):
+    """
+    One stock's 70/30 position: dict(label, rank, combined, ml_rank, in_top)
+    - label is what the Shortlist's 'ML 70/30' column shows.
+    """
+    blank = {"rank": None, "combined": None, "ml_rank": None, "in_top": False}
+    if ml["status"] == "computing":
+        return {**blank, "label": "⏳"}
+    if ml["status"] != "ready":
+        return {**blank, "label": "—"}
+    if ticker in config.GOLD_SILVER_TICKERS:
+        return {**blank, "label": "—"}
+    top_n = config.SHORTLIST_MAX_SIZE
+    ranks = ml["ranks"]
+    if not ranks.empty:
+        hit = ranks[ranks["ticker"] == ticker]
+        if hit.empty:
+            # ML-2 only ranks stocks at least 5% below their 90-day high.
+            return {**blank, "label": "— no dip"}
+        r = hit.iloc[0]
+        rank = int(r["blend70_rank"])
+        return {"label": f"✅ #{rank}" if rank <= top_n else f"#{rank}", "rank": rank,
+                "combined": float(r["blend70_score"]), "ml_rank": float(r["ml_rank"]), "in_top": rank <= top_n}
+    combo = ml["picks"][ml["picks"]["variant"] == "blend_70"]
+    hit = combo[combo["ticker"] == ticker]
+    if hit.empty:
+        return {**blank, "label": f"#>{top_n}"}  # older scan: only the top 15 was recorded
+    r = hit.iloc[0]
+    return {"label": f"✅ #{int(r['rank'])}", "rank": int(r["rank"]), "combined": float(r["score"]),
+            "ml_rank": (float(r["score"]) - 0.7 * float(r["live_score"])) / 0.3, "in_top": True}
+
+
+def _render_health_bar(scan_date, scan_ts, ml):
+    """One-line status: last scan time, tickers loaded, ML-2 state. Warning style only when something is off."""
+    meta = db_handler.get_scan_meta(scan_date)
+    total = meta.get("universe_size") or len(config.SCAN_UNIVERSE)
+    loaded = meta.get("loaded_count")
+    ml_txt = {"ready": "✅ Ready", "computing": "⏳ Computing", "failed": "❌ Failed",
+              "none": "— not recorded"}[ml["status"]]
+    line = (f"Last scan: {scan_ts or scan_date}  |  Loaded: "
+            f"{loaded if loaded is not None else '—'}/{total} stocks  |  ML-2: {ml_txt}")
+    low_load = loaded is not None and loaded < total - 5
+    if low_load or ml["status"] == "failed":
+        why = []
+        if low_load:
+            why.append(f"{total - loaded} stocks didn't load - the shortlist may be missing some")
+        if ml["status"] == "failed":
+            why.append("ML-2 didn't finish for this scan" + (f" ({ml['message']})" if ml["message"] else ""))
+        st.warning(f"⚠️ {line}  \n" + "; ".join(why) + ".")
+    else:
+        st.caption(f"🩺 {line}")
+
+
+def _render_combined_picks(scan_date, signals_df, ml=None):
     """
     Read-only view of the Live 70% + ML-2 30% top 15 next to the Shortlist.
     These picks are NOT used anywhere else - they're being tracked to see if
     combining the live score with ML holds up on new data.
     """
-    picks = _load_combined_picks(str(scan_date))
+    picks = ml["picks"] if ml is not None else _load_combined_picks(str(scan_date))
     combo = picks[picks["variant"] == "blend_70"].sort_values("rank") if not picks.empty else picks
     st.caption(
         "Your normal top 15 (above) uses only the live score. This list is what a "
@@ -1033,10 +1199,13 @@ def _render_combined_picks(scan_date, signals_df):
         "score in only about half the weeks, so it's being tracked on new data."
     )
     if combo.empty:
-        st.info(
-            "No combined picks recorded for this scan yet. They're worked out in the "
-            "background a few seconds after each full scan, so refresh shortly."
-        )
+        if ml is not None and ml["status"] == "computing":
+            st.info("⏳ Working these out in the background - this fills in by itself in a minute or two.")
+        else:
+            st.info(
+                "No combined picks recorded for this scan. They're worked out in the "
+                "background after each full scan of all stocks."
+            )
         return
     shortlist_set = set(signals_df["ticker"]) if not signals_df.empty else set()
     combo = combo.copy()
@@ -1440,66 +1609,511 @@ def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
 # ---------------------------------------------------------------------------
 # Tab 1: Shortlist table
 # ---------------------------------------------------------------------------
+GTT_TARGET_MULT = 1.085   # +8.5% GTT sell target shown on the Shortlist (display only)
+REVIEW_AFTER_DAYS = 90    # ~63 trading sessions, in calendar days
+
+
+def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
+    """
+    Selected-stock panel on the Shortlist: header + pin, the stock's ML 70/30
+    numbers, a quick execution strip (close / GTT target / review date), the
+    five detail metrics, the score reasons, then the chart directly below,
+    followed by the AI write-up and company basics.
+    """
+    sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
+
+    _title_col, _pin_col = st.columns([4, 1])
+    with _title_col:
+        st.markdown(
+            f"#### {sel_row['ticker']} ({sel_row['sector']}) — Live Score {sel_row['score']:.0f}/100"
+        )
+    with _pin_col:
+        _is_pinned = sel_ticker in watchlist
+        if st.button(
+            "⭐ Unpin" if _is_pinned else "☆ Pin",
+            key=f"pin_toggle_{sel_ticker}",
+            use_container_width=True,
+        ):
+            if _is_pinned:
+                db_handler.remove_from_watchlist(user_email, sel_ticker)
+                st.toast(f"Unpinned {sel_ticker}")
+            else:
+                db_handler.add_to_watchlist(user_email, sel_ticker)
+                st.toast(f"⭐ Pinned {sel_ticker}", icon="⭐")
+            # Plain rerun (not scope="fragment") - Streamlit only allows the
+            # fragment scope on a rerun triggered by the fragment's OWN
+            # interaction dispatch; pinning is occasional, so a full rerun
+            # is a fine tradeoff.
+            st.rerun()
+
+    # ML 70/30 values for this stock (read-only; never changes the live score).
+    if ml["status"] == "computing":
+        st.caption("ML 70/30: ⏳ still being worked out after the scan — fills in by itself.")
+    elif ml_info["combined"] is not None:
+        st.caption(
+            f"ML 70/30 — Combined score **{ml_info['combined']:.1f}** · "
+            f"ML rank **{ml_info['ml_rank']:.0f}/100** · "
+            + (f"✅ In Combined Top {config.SHORTLIST_MAX_SIZE} (#{ml_info['rank']})" if ml_info["in_top"]
+               else f"Outside Combined Top {config.SHORTLIST_MAX_SIZE} (#{ml_info['rank']})")
+        )
+    elif ml_info["label"] == f"#>{config.SHORTLIST_MAX_SIZE}":
+        st.caption(f"ML 70/30: Outside Combined Top {config.SHORTLIST_MAX_SIZE}.")
+    elif ml_info["label"] == "— no dip":
+        st.caption("ML 70/30: not ranked — the stock isn't at least 5% below its 90-day high.")
+    else:
+        st.caption("ML 70/30: not available for this scan.")
+
+    # --- Quick execution strip ------------------------------------------------
+    _close = float(sel_row["close"])
+    try:
+        _review = (pd.Timestamp(scan_date) + pd.Timedelta(days=REVIEW_AFTER_DAYS)).strftime("%d %b %Y")
+    except (ValueError, TypeError):
+        _review = "—"
+    q1, q2, q3 = st.columns(3)
+    q1.metric("Last Close", f"₹{_close:,.2f}")
+    q2.metric("GTT Sell Target (+8.5%)", f"₹{_close * GTT_TARGET_MULT:,.2f}")
+    q3.metric("63-Day Review Date", _review,
+              help=f"Scan date + {REVIEW_AFTER_DAYS} calendar days (about 63 trading sessions).")
+
+    d1, d2, d3, d4, d5 = st.columns(5)
+    with d1:
+        st.metric(
+            "Nearest Fib",
+            f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}",
+        )
+    with d2:
+        st.metric(
+            "52W High", f"₹{sel_row['week52_high']:.2f}",
+            delta=f"-{sel_row['pct_from_52w_high'] * 100:.1f}%",
+        )
+    with d3:
+        st.metric("Vol vs 20D Avg", f"{sel_row['volume_ratio']:.2f}x")
+    with d4:
+        st.metric("Buy % / Sell %", f"{sel_row['buy_pct']:.0f}% / {sel_row['sell_pct']:.0f}%")
+    with d5:
+        st.metric(
+            f"Sector Trend ({config.SECTOR_TREND_LOOKBACK_DAYS}D)",
+            f"{sel_row['sector_trend_pct'] * 100:+.2f}%",
+        )
+
+    for reason in sel_row["reasons"]:
+        st.markdown(f"- {reason}")
+
+    # --- Chart directly below the stock's numbers ----------------------------
+    st.markdown("#### 📐 Fibonacci Retracement Chart")
+    _render_chart_analysis(sel_row)
+
+    # --- AI analysis for the selected stock ----------------------------------
+    st.markdown("#### 🤖 AI Analysis")
+    _displayed_commentary = st.session_state.get(f"regen_{scan_date}", ai_commentary)
+    _ai_section = (
+        _split_ai_commentary(_displayed_commentary, [sel_row["ticker"]]).get(sel_row["ticker"], "")
+        if _displayed_commentary else ""
+    )
+    if _ai_section:
+        _btn_col, _regen_col, _ = st.columns([1, 1, 6])
+        with _btn_col:
+            _escaped_comm = html.escape(_ai_section)
+            st.markdown(
+                f'<textarea id="_ai_comm_text" style="position:fixed;left:-9999px">{_escaped_comm}</textarea>'
+                '<button onclick="navigator.clipboard.writeText(document.getElementById(\'_ai_comm_text\').value)'
+                '.then(()=>{{this.innerHTML=\'✅ Copied!\';setTimeout(()=>this.innerHTML=\'📋 Copy\',1500)}})"'
+                ' style="padding:4px 12px;border-radius:4px;border:1px solid #ccc;cursor:pointer;background:transparent">📋 Copy</button>',
+                unsafe_allow_html=True,
+            )
+        with _regen_col:
+            if st.button("🔄 Regenerate", key="regen_ai_btn"):
+                with st.spinner("Regenerating AI commentary..."):
+                    try:
+                        _new_comm = get_ai_recommendations(signals_df)
+                        st.session_state[f"regen_{scan_date}"] = _new_comm
+                        st.rerun()
+                    except Exception as _e:
+                        st.error(f"Regeneration failed: {_e}")
+        st.markdown(_ai_section)
+    else:
+        st.caption(
+            "No AI write-up for this stock yet - only the top-ranked picks "
+            "get a full Entry/Stop-Loss/Take-Profit analysis at scan time."
+        )
+
+    with st.expander("📊 Company Basics (promoter holding, revenue, profit)", expanded=False):
+        _basics = fundamentals.get_company_basics(sel_row["ticker"])
+        if _basics:
+            _render_company_basics(_basics)
+        else:
+            st.caption("Could not load fundamental data for this stock.")
+
+
 with tab_shortlist:
     st.subheader(f"Shortlist — {scan_date}")
     _scan_ts = scan_timestamps.get(scan_date, "")
-    if _scan_ts:
-        st.caption(f"Last updated: {_scan_ts}")
-
-    if not signals_df.empty:
-        _excel_shortlist_df = signals_df.assign(
-            reasons=signals_df["reasons"].apply(lambda r: "; ".join(r) if r else "-"),
-            score_breakdown=signals_df["score_breakdown"].apply(
-                lambda b: ", ".join(f"{k}={v}" for k, v in b.items()) if b else "-"
-            ),
-        )
-        st.download_button(
-            "📥 Download Consolidated Excel (Shortlist + Sector Data + AI Commentary)",
-            data=_build_consolidated_excel(
-                _excel_shortlist_df,
-                db_handler.get_sector_trends(scan_date),
-                db_handler.get_sector_outlook(scan_date),
-                ai_commentary,
-            ),
-            file_name=f"swingedge_report_{scan_date}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-
-    with st.expander(
-        f"📐 How the score is calculated (max "
-        f"{config.SCORE_FIB_KEY_LEVEL + config.SCORE_RSI_EXTREME + config.SCORE_MACD_PROXIMITY + config.SCORE_SWING_POTENTIAL + config.SCORE_SECTOR_TREND})",
-        expanded=False,
-    ):
-        st.markdown(
-            f"""
-| # | Component | Max points | Awarded when... |
-|---|---|---|---|
-| 1 | Fibonacci proximity | **{config.SCORE_FIB_KEY_LEVEL}** | Price is within {config.FIB_PROXIMITY_PCT * 100:.0f}% of a **key** level (50% / 61.8%) |
-| 1b | (or) | **{config.SCORE_FIB_OTHER_LEVEL}** | ...or within {config.FIB_PROXIMITY_PCT * 100:.0f}% of any other level (0% / 23.6% / 38.2% / 100%) |
-| 2 | RSI recovering | **{config.SCORE_RSI_EXTREME}** | RSI(14) < 50 **and** rising vs. the previous session - full points at <= {config.RSI_OVERSOLD}, tapering to 0 as RSI approaches 50. A low-but-still-falling RSI scores 0 (not a confirmed reversal). |
-| 3 | MACD confirmed crossover | **{config.SCORE_MACD_PROXIMITY}** | MACD **actually crossed above** Signal within the last {config.MACD_CROSSOVER_LOOKBACK_DAYS} sessions - full points today, tapering as it ages. Merely "converging toward" a crossover that hasn't happened yet scores 0. |
-| 4 | Swing potential | **{config.SCORE_SWING_POTENTIAL}** | Blend of room to the recent swing high (primary) and this stock's own median historical up-leg size over the last {config.SWING_LOOKBACK_DAYS} sessions (secondary) - full points at/above a {config.SWING_TARGET_PCT * 100:.1f}% blended figure. Independent of RSI/MACD - asks whether the stock can even deliver a worthwhile move. |
-| 5 | Sector trend alignment | **{config.SCORE_SECTOR_TREND}** | Stock's bullish bias is confirmed by its sector's {config.SECTOR_TREND_LOOKBACK_DAYS}-day average return moving >= {config.SECTOR_TREND_THRESHOLD * 100:.1f}% the same direction |
-| | **Total (best case)** | **{config.SCORE_FIB_KEY_LEVEL + config.SCORE_RSI_EXTREME + config.SCORE_MACD_PROXIMITY + config.SCORE_SWING_POTENTIAL + config.SCORE_SECTOR_TREND}** | 1 (key level) + 2 + 3 + 4 + 5 |
-
-Volume is shown for context but is **not scored** - a volume spike with no
-RSI/MACD signal behind it was letting weak setups qualify on volume alone.
-Items 1/1b are mutually exclusive (only the nearest Fib level counts), and
-only score when the {config.FIB_LOOKBACK_DAYS}-day low came before the high
-(a real pullback). If the high came first the stock has been falling, the
-level is overhead resistance rather than support, and it scores 0. Item 5
-is intentionally a small/secondary factor - sector trend never decides a
-setup on its own, it only adds a bit of conviction when it agrees with the
-stock's own signals.
-            """
-        )
 
     if signals_df.empty:
+        _render_health_bar(scan_date, _scan_ts, _ml_state(scan_date, _scan_ts))
         st.info("No stocks met the scoring threshold on this date.")
     else:
+        # Fragment boundary: everything below (health bar, table, filters,
+        # pin/compare/card-view, per-stock detail panel + chart) reruns on its own when a widget
+        # INSIDE it changes (row select, checkbox, search, pin button) -
+        # NOT the score breakdown chart, sector intelligence, or heatmap
+        # below it, which only re-render on a real full-page rerun. This is
+        # what actually fixes the full-page redraw on every click (the
+        # sticky-bar removal earlier only removed one symptom of it).
+        # While the background ML-2 run for this scan is still computing, the
+        # fragment re-runs itself every 3 s so the ML 70/30 column, the
+        # selected stock's ML line and the Combined picks fill in on their
+        # own (the selected row is kept - see the shortlist_table key).
+        # Once ready it does one full rerun to drop the timer (see the end
+        # of the fragment), so there's no polling the rest of the time.
+        _ml_polling = _ml_state(scan_date, _scan_ts)["status"] == "computing"
+
+        @st.fragment(run_every=3 if _ml_polling else None)
+        def _render_shortlist_interactive():
+            ml = _ml_state(scan_date, _scan_ts)
+            _render_health_bar(scan_date, _scan_ts, ml)
+
+            # --- Day-over-day diff vs the previous retained scan ----------------
+            # SCAN_HISTORY_RETENTION_DAYS bounds how far back `available_dates`
+            # goes, so "previous" here means the next-older retained scan, not
+            # necessarily yesterday.
+            prev_scan_date = None
+            prev_signals_df = None
+            if scan_date in available_dates:
+                _scan_idx = available_dates.index(scan_date)
+                if _scan_idx + 1 < len(available_dates):
+                    prev_scan_date = available_dates[_scan_idx + 1]
+                    _prev_result = db_handler.get_scan_by_date(prev_scan_date)
+                    if _prev_result is not None:
+                        _, _, prev_signals_df = _prev_result
+    
+            if prev_signals_df is not None and not prev_signals_df.empty:
+                prev_scores = dict(zip(prev_signals_df["ticker"], prev_signals_df["score"]))
+            else:
+                prev_scores = None
+    
+            def _score_delta_display(row):
+                if prev_scores is None:
+                    return "—"
+                if row["ticker"] not in prev_scores:
+                    return "🆕 New"
+                delta = int(row["score"]) - int(prev_scores[row["ticker"]])
+                if delta > 0:
+                    return f"▲ +{delta}"
+                if delta < 0:
+                    return f"▼ {delta}"
+                return "→ 0"
+    
+            # Shimmer placeholder while get_score_history resolves - a no-op
+            # visually on the (usual) cache hit, but covers the moment on a
+            # genuine cache miss (cold start, or the 5-minute TTL just
+            # expired) that used to just be a blank gap before the table
+            # appeared. Same shimmer-line CSS already used for AI commentary
+            # loading elsewhere in this file.
+            _table_placeholder = st.empty()
+            _table_placeholder.markdown(
+                """
+                <div style="padding:4px 0">
+                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
+                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
+                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            score_history = db_handler.get_score_history(
+                tuple(signals_df["ticker"].tolist()), scan_date
+            )
+            _table_placeholder.empty()
+
+            display_df = signals_df.copy()
+            display_df["score_delta_display"] = display_df.apply(_score_delta_display, axis=1)
+            def _fmt_score_trend(scores):
+                if not scores:
+                    return "—"
+                recent = scores[-4:]
+                parts = " → ".join(str(int(s)) for s in recent)
+                if len(recent) >= 2:
+                    if recent[-1] > recent[0]:
+                        return parts + " ▲"
+                    if recent[-1] < recent[0]:
+                        return parts + " ▼"
+                    return parts + " →"
+                return parts
+    
+            display_df["score_trend"] = display_df["ticker"].map(
+                lambda t: _fmt_score_trend(score_history.get(t, []))
+            )
+            display_df["macd_hist_display"] = display_df.apply(
+                # ▲/▼ prefix redundant with the green/red styling below (see
+                # _style_macd_diff) - readable without relying on color alone.
+                lambda r: f"{'▲' if r['macd_hist'] > 0 else '▼' if r['macd_hist'] < 0 else '–'} "
+                          f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
+                axis=1,
+            )
+            display_df["buy_sell_display"] = display_df.apply(
+                lambda r: f"{r['buy_pct']:.0f}% / {r['sell_pct']:.0f}%", axis=1
+            )
+            display_df["sector_trend_display"] = (display_df["sector_trend_pct"] * 100).round(2)
+            display_df["signals_display"] = display_df["score_breakdown"].apply(_signal_tags)
+    
+            display_df = display_df[[
+                "ticker", "sector", "close", "rsi", "macd_hist_display", "nearest_fib_level",
+                "nearest_fib_price", "fib_distance_pct", "week52_high",
+                "pct_from_52w_high", "volume_ratio", "buy_sell_display",
+                "sector_trend_display", "score_delta_display", "score_trend",
+                "signals_display",
+            ]].rename(columns={
+                "ticker": "Ticker",
+                "sector": "Sector",
+                "close": "Price",
+                "rsi": "RSI",
+                "macd_hist_display": "MACD-Signal Diff (dir)",
+                "nearest_fib_level": "Nearest Fib",
+                "nearest_fib_price": "Fib Price",
+                "fib_distance_pct": "Fib Dist %",
+                "week52_high": "52W High",
+                "pct_from_52w_high": "% From 52W High",
+                "volume_ratio": "Vol vs 20D Avg",
+                "buy_sell_display": "Buy % / Sell %",
+                "sector_trend_display": "Sector Trend % (10D)",
+                "score_delta_display": "Δ vs Prev",
+                "score_trend": "Score Trend",
+                "signals_display": "Signals",
+            })
+            display_df["Fib Dist %"] = (display_df["Fib Dist %"] * 100).round(2)
+            display_df["% From 52W High"] = (display_df["% From 52W High"] * 100).round(2)
+            display_df["Vol vs 20D Avg"] = display_df["Vol vs 20D Avg"].round(2)
+            display_df[["Price", "RSI", "Fib Price", "52W High"]] = (
+                display_df[["Price", "RSI", "Fib Price", "52W High"]].round(2)
+            )
+    
+            # Pinned tickers float to the top regardless of score - "stable"
+            # sort so score order (already applied above) is preserved within
+            # the pinned/unpinned groups, not shuffled. No visible "Pinned"
+            # column - pin status is only shown via the ⭐/☆ button in the
+            # per-stock detail panel, so the table itself stays uncluttered.
+            watchlist = db_handler.get_watchlist(user_email)
+            display_df["_pinned"] = display_df["Ticker"].isin(watchlist)
+            display_df = display_df.sort_values(
+                by="_pinned", ascending=False, kind="stable"
+            ).drop(columns="_pinned").reset_index(drop=True)
+    
+            # --- New display-only columns (no effect on scores) ---------------
+            # +8.5% Target: the GTT sell price for this stock's close.
+            # ML 70/30: where the stock sits in the 70% live + 30% ML-2
+            # combined ranking (see _ml_info_for) - ⏳ while that's computing.
+            _ml_info = {t: _ml_info_for(t, ml) for t in signals_df["ticker"]}
+            _score_by_ticker = dict(zip(signals_df["ticker"], signals_df["score"]))
+            display_df.insert(display_df.columns.get_loc("Price") + 1, "+8.5% Target",
+                              (display_df["Price"] * GTT_TARGET_MULT).round(2))
+            display_df.insert(display_df.columns.get_loc("+8.5% Target") + 1, "ML 70/30",
+                              display_df["Ticker"].map(lambda t: _ml_info[t]["label"]))
+
+            # Compact view by default (better on mobile / narrow screens) - the
+            # remaining columns are still available via the checkbox below, and
+            # always shown in the per-row detail panel when a row is clicked.
+            compact_columns = [
+                "Ticker", "Sector", "Price", "+8.5% Target", "ML 70/30", "RSI",
+                "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %", "Δ vs Prev", "Score Trend",
+            ]
+            _filter_col1, _filter_col2 = st.columns([2, 1])
+            with _filter_col1:
+                _search = st.text_input(
+                    "🔍 Filter by ticker", key="shortlist_search", placeholder="e.g. RELIANCE",
+                    label_visibility="collapsed",
+                ).strip().upper()
+            with _filter_col2:
+                _sector_filter = st.selectbox(
+                    "Sector",
+                    ["All Sectors"] + sorted(display_df["Sector"].unique().tolist()),
+                    key="shortlist_sector_filter",
+                    label_visibility="collapsed",
+                )
+            if _search:
+                display_df = display_df[display_df["Ticker"].str.contains(_search, na=False)]
+            if _sector_filter != "All Sectors":
+                display_df = display_df[display_df["Sector"] == _sector_filter]
+
+            # Streamlit can't detect the viewport server-side, so these are
+            # explicit toggles. Split view puts the table and the selected
+            # stock side by side; Streamlit stacks columns on narrow (phone)
+            # screens, so there the stock panel simply lands right below
+            # the table. Card view is the easier-to-thumb-through phone list.
+            _split_toggle, _card_toggle, _col_toggle = st.columns(3)
+            with _split_toggle:
+                split_view = st.checkbox("🖥️ Split view", value=True, key="shortlist_split_view")
+            with _card_toggle:
+                card_view = st.checkbox("📱 Card view", value=False, key="shortlist_card_view")
+            with _col_toggle:
+                show_all_cols = st.checkbox(
+                    "Show all columns", value=False, key="shortlist_all_cols",
+                    help="Adds 52W high, volume, buy/sell pressure and sector trend.",
+                )
+            table_df = display_df if show_all_cols else display_df[compact_columns]
+
+            if split_view and not card_view:
+                _table_area, _detail_area = st.columns([3, 2], gap="medium")
+            else:
+                _table_area, _detail_area = st.container(), st.container()
+
+            with _table_area:
+                if card_view:
+                    # One compact, full-width card per stock - no columns
+                    # inside, so nothing can force a horizontal scroll.
+                    for _, crow in table_df.iterrows():
+                        _t = crow["Ticker"]
+                        with st.container(border=True):
+                            _card_pin = "⭐ " if _t in watchlist else ""
+                            st.markdown(
+                                f"{_card_pin}**{_t.replace('.NS', '')}** · Score **{_score_by_ticker[_t]:.0f}**/100"
+                                f" · ML 70/30 **{_ml_info[_t]['label']}**  \n"
+                                f"Close ₹{crow['Price']:,.2f} → Target ₹{crow['+8.5% Target']:,.2f}"
+                            )
+                            if st.button("Details", key=f"card_details_{_t}", use_container_width=True):
+                                st.session_state["_card_selected_ticker"] = _t
+                    select_event = None
+                else:
+                    # With all columns shown, let the table keep its natural (wider)
+                    # width and scroll horizontally instead of squeezing every column
+                    # into the container.
+                    table_width = "content" if (show_all_cols and not split_view) else "stretch"
+                    styled_table = (
+                        table_df.style.set_properties(**{
+                            "background-color": COLOR_TABLE_BG,
+                            "color": COLOR_TABLE_TEXT,
+                            "border": f"1px solid {COLOR_TABLE_GRID}",
+                        })
+                        .map(_style_rsi, subset=["RSI"])
+                        .map(_style_macd_diff, subset=["MACD-Signal Diff (dir)"])
+                        .format({"Price": "{:.2f}", "+8.5% Target": "{:.2f}"})
+                    )
+                    # Selection survives reruns (incl. the ML auto-refresh):
+                    # with a key, Streamlit ties the selection to the key and
+                    # selection mode, not to the table's data.
+                    select_event = st.dataframe(
+                        styled_table, width=table_width, hide_index=True,
+                        on_select="rerun", selection_mode="single-row-required", key="shortlist_table",
+                    )
+
+            selected_rows = select_event["selection"]["rows"] if select_event else []
+            sel_ticker = None
+            if selected_rows and selected_rows[0] < len(table_df):
+                # Resolve by ticker, not raw position - table_df (what's actually
+                # displayed/selected) can be filtered (search/sector) and/or
+                # reordered (pinned rows first) relative to signals_df, so a
+                # positional index into signals_df could silently point at the
+                # wrong stock.
+                sel_ticker = table_df.iloc[selected_rows[0]]["Ticker"]
+            elif card_view and st.session_state.get("_card_selected_ticker") in table_df["Ticker"].values:
+                sel_ticker = st.session_state["_card_selected_ticker"]
+
+            with _detail_area:
+                if not sel_ticker:
+                    if card_view:
+                        st.caption("Tap **Details** on a card to see that stock here.")
+                else:
+                    _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist)
+
+            # --- Secondary sections: below the table + selected stock ----------
+            st.divider()
+            with st.expander("🧪 Combined picks: live score + ML (being tested, not proven)", expanded=False):
+                _render_combined_picks(scan_date, signals_df, ml)
+
+            with st.expander("🔬 Compare Stocks (side by side)", expanded=False):
+                _compare_tickers = st.multiselect(
+                    "Pick 2-4 stocks to compare",
+                    options=table_df["Ticker"].tolist(),
+                    max_selections=4,
+                    key="compare_tickers",
+                )
+                if len(_compare_tickers) < 2:
+                    st.caption("Pick at least 2 stocks to see them compared side by side.")
+                else:
+                    _compare_metrics = {}
+                    for ticker in _compare_tickers:
+                        r = signals_df[signals_df["ticker"] == ticker].iloc[0]
+                        breakdown = r["score_breakdown"] or {}
+                        _compare_metrics[ticker] = {
+                            "Score": f"{r['score']:.1f}/100",
+                            "Price": f"₹{r['close']:.2f}",
+                            "+8.5% Target": f"₹{r['close'] * GTT_TARGET_MULT:.2f}",
+                            "ML 70/30": _ml_info[ticker]["label"],
+                            "RSI": f"{r['rsi']:.1f}",
+                            "MACD-Signal Diff": f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
+                            "Nearest Fib": f"{r['nearest_fib_level']} ({r['fib_distance_pct'] * 100:.2f}% away)",
+                            "Swing Potential": f"{breakdown.get('swing', 0):.1f} / {config.SCORE_SWING_POTENTIAL} pts",
+                            "52W High": f"₹{r['week52_high']:.2f} ({r['pct_from_52w_high'] * 100:.1f}% below)",
+                            "Volume vs 20D Avg": f"{r['volume_ratio']:.2f}x",
+                            "Sector": r["sector"],
+                            "Sector Trend (10D)": f"{r['sector_trend_pct'] * 100:+.2f}%",
+                            "Signals": _signal_tags(breakdown),
+                        }
+                    # dict-of-dicts -> outer keys (tickers) become columns, inner
+                    # keys (metric names) become the row index - exactly the
+                    # transposed "one column per stock" layout compare mode wants.
+                    _compare_df = pd.DataFrame(_compare_metrics)[_compare_tickers]
+                    styled_compare = _compare_df.style.set_properties(**{
+                        "background-color": COLOR_TABLE_BG,
+                        "color": COLOR_TABLE_TEXT,
+                        "border": f"1px solid {COLOR_TABLE_GRID}",
+                    })
+                    st.dataframe(styled_compare, use_container_width=True)
+
+            if prev_scores is not None:
+                dropped_tickers = set(prev_scores) - set(signals_df["ticker"])
+                if dropped_tickers:
+                    dropped_list = ", ".join(
+                        f"{t} ({prev_scores[t]}/100)" for t in sorted(dropped_tickers)
+                    )
+                    st.caption(f"📉 Dropped from the shortlist since {prev_scan_date}: {dropped_list}")
+
+            with st.expander("ℹ️ Reading the table", expanded=False):
+                st.markdown(
+                    f"**+8.5% Target** — today's price × 1.085, the price to set a GTT sell order at.\n\n"
+                    f"**ML 70/30** — where the stock ranks on the combined score (70% live score + 30% ML-2 "
+                    f"rank). ✅ #3 = inside the combined top {config.SHORTLIST_MAX_SIZE}; #23 = outside it; "
+                    "'— no dip' = not at least 5% below its 90-day high, so ML-2 doesn't rank it; "
+                    "⏳ = still being worked out after the scan (fills in by itself). Shown for information "
+                    "only — it doesn't change the live score or the shortlist.\n\n"
+                    f"**RSI** — 🟩 green when oversold (≤ {config.RSI_OVERSOLD}, possible bullish reversal), "
+                    f"🟥 red when overbought (≥ {config.RSI_OVERBOUGHT}, possible bearish reversal).\n\n"
+                    f"**Δ vs Prev** — score change vs the previous retained scan"
+                    f"{f' ({prev_scan_date})' if prev_scan_date else ''}; 🆕 = new to the shortlist. "
+                    f"**Score Trend** — scores across the last {config.SCAN_HISTORY_RETENTION_DAYS} retained scans (oldest → newest), with ▲/▼/→ showing the overall direction.\n\n"
+                    "**MACD-Signal Diff (dir)** — positive = MACD above Signal line (bullish), negative = below (bearish). "
+                    "**(up)**/**(down)** shows whether the histogram rose or fell vs the prior session.\n\n"
+                    "**Fib Dist %** — how close price is to its nearest Fibonacci retracement level.\n\n"
+                    "**Signals** — which score components contributed points for this stock "
+                    "(🔷 Fib, 🟠 RSI, 🟢 MACD, 🟣 Swing, 🔴 Sector — same colors as the Score "
+                    "Breakdown chart further down). Click a row for the full breakdown including "
+                    "52W high, volume, buy/sell pressure, and sector trend."
+                )
+                if show_all_cols:
+                    st.markdown(
+                        f"**% From 52W High** — how far current price sits below the 52-week high (0% = at the high). "
+                        f"**Vol vs 20D Avg** — latest volume as a multiple of the {config.VOLUME_AVG_WINDOW}-day average "
+                        f"(≥ {config.VOLUME_SURGE_RATIO}x = surge). "
+                        f"**Buy % / Sell %** — volume-weighted proxy over the last {config.BUY_SELL_PRESSURE_WINDOW} sessions "
+                        "(not live order-book data). "
+                        "**Sector Trend % (10D)** — sector's average return over the last 10 sessions."
+                    )
+
+            # Auto-refresh ends itself: this fragment was registered with
+            # run_every while ML was computing; once it's ready (or failed),
+            # one full rerun re-registers it without the timer.
+            if _ml_polling and ml["status"] != "computing":
+                st.rerun()
+
+        _render_shortlist_interactive()
+
+        # --- Background detail: score breakdown + sector intelligence -----
+        # Below the actionable part (table -> stock -> chart) so the phone
+        # view starts with what matters day to day.
+        st.divider()
         # --- Score breakdown: one stacked bar per stock, one segment per
         # scoring component - "why is this score what it is" at a glance,
-        # without reading the static explanation table above. Uses the
+        # without reading the static explanation table below. Uses the
         # exact points score_setup() already awarded (score_breakdown, see
         # strategy.py) - purely a readout, not a recomputation. Older scans
         # saved before this existed have no score_breakdown data, so this
@@ -1646,403 +2260,56 @@ stock's own signals.
             else:
                 st.caption("No AI sector-rotation call available for this date.")
 
-        # Fragment boundary: everything below (table, filters, pin/compare/
-        # card-view, per-stock detail panel) reruns on its own when a widget
-        # INSIDE it changes (row select, checkbox, search, pin button) -
-        # NOT the score breakdown chart, sector intelligence, or heatmap
-        # above, which only re-render on a real full-page rerun. This is
-        # what actually fixes the full-page redraw on every click (the
-        # sticky-bar removal earlier only removed one symptom of it).
-        @st.fragment
-        def _render_shortlist_interactive():
-            # --- Day-over-day diff vs the previous retained scan ----------------
-            # SCAN_HISTORY_RETENTION_DAYS bounds how far back `available_dates`
-            # goes, so "previous" here means the next-older retained scan, not
-            # necessarily yesterday.
-            prev_scan_date = None
-            prev_signals_df = None
-            if scan_date in available_dates:
-                _scan_idx = available_dates.index(scan_date)
-                if _scan_idx + 1 < len(available_dates):
-                    prev_scan_date = available_dates[_scan_idx + 1]
-                    _prev_result = db_handler.get_scan_by_date(prev_scan_date)
-                    if _prev_result is not None:
-                        _, _, prev_signals_df = _prev_result
-    
-            if prev_signals_df is not None and not prev_signals_df.empty:
-                prev_scores = dict(zip(prev_signals_df["ticker"], prev_signals_df["score"]))
-            else:
-                prev_scores = None
-    
-            def _score_delta_display(row):
-                if prev_scores is None:
-                    return "—"
-                if row["ticker"] not in prev_scores:
-                    return "🆕 New"
-                delta = int(row["score"]) - int(prev_scores[row["ticker"]])
-                if delta > 0:
-                    return f"▲ +{delta}"
-                if delta < 0:
-                    return f"▼ {delta}"
-                return "→ 0"
-    
-            # Shimmer placeholder while get_score_history resolves - a no-op
-            # visually on the (usual) cache hit, but covers the moment on a
-            # genuine cache miss (cold start, or the 5-minute TTL just
-            # expired) that used to just be a blank gap before the table
-            # appeared. Same shimmer-line CSS already used for AI commentary
-            # loading elsewhere in this file.
-            _table_placeholder = st.empty()
-            _table_placeholder.markdown(
-                """
-                <div style="padding:4px 0">
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            score_history = db_handler.get_score_history(
-                tuple(signals_df["ticker"].tolist()), scan_date
-            )
-            _table_placeholder.empty()
 
-            display_df = signals_df.copy()
-            display_df["score_delta_display"] = display_df.apply(_score_delta_display, axis=1)
-            def _fmt_score_trend(scores):
-                if not scores:
-                    return "—"
-                recent = scores[-4:]
-                parts = " → ".join(str(int(s)) for s in recent)
-                if len(recent) >= 2:
-                    if recent[-1] > recent[0]:
-                        return parts + " ▲"
-                    if recent[-1] < recent[0]:
-                        return parts + " ▼"
-                    return parts + " →"
-                return parts
-    
-            display_df["score_trend"] = display_df["ticker"].map(
-                lambda t: _fmt_score_trend(score_history.get(t, []))
-            )
-            display_df["macd_hist_display"] = display_df.apply(
-                # ▲/▼ prefix redundant with the green/red styling below (see
-                # _style_macd_diff) - readable without relying on color alone.
-                lambda r: f"{'▲' if r['macd_hist'] > 0 else '▼' if r['macd_hist'] < 0 else '–'} "
-                          f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
-                axis=1,
-            )
-            display_df["buy_sell_display"] = display_df.apply(
-                lambda r: f"{r['buy_pct']:.0f}% / {r['sell_pct']:.0f}%", axis=1
-            )
-            display_df["sector_trend_display"] = (display_df["sector_trend_pct"] * 100).round(2)
-            display_df["signals_display"] = display_df["score_breakdown"].apply(_signal_tags)
-    
-            display_df = display_df[[
-                "ticker", "sector", "close", "rsi", "macd_hist_display", "nearest_fib_level",
-                "nearest_fib_price", "fib_distance_pct", "week52_high",
-                "pct_from_52w_high", "volume_ratio", "buy_sell_display",
-                "sector_trend_display", "score_delta_display", "score_trend",
-                "signals_display",
-            ]].rename(columns={
-                "ticker": "Ticker",
-                "sector": "Sector",
-                "close": "Price",
-                "rsi": "RSI",
-                "macd_hist_display": "MACD-Signal Diff (dir)",
-                "nearest_fib_level": "Nearest Fib",
-                "nearest_fib_price": "Fib Price",
-                "fib_distance_pct": "Fib Dist %",
-                "week52_high": "52W High",
-                "pct_from_52w_high": "% From 52W High",
-                "volume_ratio": "Vol vs 20D Avg",
-                "buy_sell_display": "Buy % / Sell %",
-                "sector_trend_display": "Sector Trend % (10D)",
-                "score_delta_display": "Δ vs Prev",
-                "score_trend": "Score Trend",
-                "signals_display": "Signals",
-            })
-            display_df["Fib Dist %"] = (display_df["Fib Dist %"] * 100).round(2)
-            display_df["% From 52W High"] = (display_df["% From 52W High"] * 100).round(2)
-            display_df["Vol vs 20D Avg"] = display_df["Vol vs 20D Avg"].round(2)
-            display_df[["Price", "RSI", "Fib Price", "52W High"]] = (
-                display_df[["Price", "RSI", "Fib Price", "52W High"]].round(2)
-            )
-    
-            # Pinned tickers float to the top regardless of score - "stable"
-            # sort so score order (already applied above) is preserved within
-            # the pinned/unpinned groups, not shuffled. No visible "Pinned"
-            # column - pin status is only shown via the ⭐/☆ button in the
-            # per-stock detail panel, so the table itself stays uncluttered.
-            watchlist = db_handler.get_watchlist(user_email)
-            display_df["_pinned"] = display_df["Ticker"].isin(watchlist)
-            display_df = display_df.sort_values(
-                by="_pinned", ascending=False, kind="stable"
-            ).drop(columns="_pinned").reset_index(drop=True)
-    
-            # Compact view by default (better on mobile / narrow screens) - the
-            # remaining columns are still available via the checkbox below, and
-            # always shown in the per-row detail panel when a row is clicked.
-            compact_columns = [
-                "Ticker", "Sector", "Price", "RSI", "MACD-Signal Diff (dir)",
-                "Nearest Fib", "Fib Dist %", "Δ vs Prev", "Score Trend",
-            ]
-            _filter_col1, _filter_col2 = st.columns([2, 1])
-            with _filter_col1:
-                _search = st.text_input(
-                    "🔍 Filter by ticker", key="shortlist_search", placeholder="e.g. RELIANCE",
-                    label_visibility="collapsed",
-                ).strip().upper()
-            with _filter_col2:
-                _sector_filter = st.selectbox(
-                    "Sector",
-                    ["All Sectors"] + sorted(display_df["Sector"].unique().tolist()),
-                    key="shortlist_sector_filter",
-                    label_visibility="collapsed",
-                )
-            if _search:
-                display_df = display_df[display_df["Ticker"].str.contains(_search, na=False)]
-            if _sector_filter != "All Sectors":
-                display_df = display_df[display_df["Sector"] == _sector_filter]
-    
-            _col_toggle, _card_toggle = st.columns([2, 1])
-            with _col_toggle:
-                show_all_cols = st.checkbox(
-                    "Show all columns (52W high, volume, buy/sell pressure, sector trend)",
-                    value=False,
-                )
-            with _card_toggle:
-                # Streamlit can't detect the viewport server-side, so this is an
-                # explicit opt-in rather than an automatic mobile switch - the
-                # wide table still works on phones via horizontal scroll (see
-                # the mobile CSS above), this is just an easier-to-thumb-through
-                # alternative, one stock per card instead of one wide grid.
-                card_view = st.checkbox("📱 Card view", value=False)
-            table_df = display_df if show_all_cols else display_df[compact_columns]
-    
-            if card_view:
-                for _, crow in table_df.iterrows():
-                    with st.container(border=True):
-                        _c1, _c2 = st.columns([4, 1])
-                        with _c1:
-                            _card_pin = "⭐ " if crow["Ticker"] in watchlist else ""
-                            st.markdown(
-                                f"{_card_pin}**{crow['Ticker']}** ({crow['Sector']}) "
-                                f"— ₹{crow['Price']:.2f}"
-                            )
-                            st.caption(
-                                f"RSI {crow['RSI']:.1f} · MACD {crow['MACD-Signal Diff (dir)']} · "
-                                f"Fib {crow['Nearest Fib']} ({crow['Fib Dist %']:+.2f}%)"
-                            )
-                            st.caption(crow.get("Signals", ""))
-                        with _c2:
-                            if st.button("Details", key=f"card_details_{crow['Ticker']}", use_container_width=True):
-                                st.session_state["_card_selected_ticker"] = crow["Ticker"]
-                select_event = None
-            else:
-                # With all columns shown, let the table keep its natural (wider)
-                # width and scroll horizontally instead of squeezing every column
-                # into the container.
-                table_width = "content" if show_all_cols else "stretch"
-                styled_table = (
-                    table_df.style.set_properties(**{
-                        "background-color": COLOR_TABLE_BG,
-                        "color": COLOR_TABLE_TEXT,
-                        "border": f"1px solid {COLOR_TABLE_GRID}",
-                    })
-                    .map(_style_rsi, subset=["RSI"])
-                    .map(_style_macd_diff, subset=["MACD-Signal Diff (dir)"])
-                )
-                select_event = st.dataframe(
-                    styled_table, width=table_width, hide_index=True,
-                    on_select="rerun", selection_mode="single-row-required", key="shortlist_table",
-                )
-            with st.expander("ℹ️ Reading the table", expanded=False):
-                st.markdown(
-                    f"**RSI** — 🟩 green when oversold (≤ {config.RSI_OVERSOLD}, possible bullish reversal), "
-                    f"🟥 red when overbought (≥ {config.RSI_OVERBOUGHT}, possible bearish reversal).\n\n"
-                    f"**Δ vs Prev** — score change vs the previous retained scan"
-                    f"{f' ({prev_scan_date})' if prev_scan_date else ''}; 🆕 = new to the shortlist. "
-                    f"**Score Trend** — scores across the last {config.SCAN_HISTORY_RETENTION_DAYS} retained scans (oldest → newest), with ▲/▼/→ showing the overall direction.\n\n"
-                    "**MACD-Signal Diff (dir)** — positive = MACD above Signal line (bullish), negative = below (bearish). "
-                    "**(up)**/**(down)** shows whether the histogram rose or fell vs the prior session.\n\n"
-                    "**Fib Dist %** — how close price is to its nearest Fibonacci retracement level.\n\n"
-                    "**Signals** — which score components contributed points for this stock "
-                    "(🔷 Fib, 🟠 RSI, 🟢 MACD, 🟣 Swing, 🔴 Sector — same colors as the Score "
-                    "Breakdown chart above). Click a row for the full breakdown including "
-                    "52W high, volume, buy/sell pressure, and sector trend."
-                )
-                if show_all_cols:
-                    st.markdown(
-                        f"**% From 52W High** — how far current price sits below the 52-week high (0% = at the high). "
-                        f"**Vol vs 20D Avg** — latest volume as a multiple of the {config.VOLUME_AVG_WINDOW}-day average "
-                        f"(≥ {config.VOLUME_SURGE_RATIO}x = surge). "
-                        f"**Buy % / Sell %** — volume-weighted proxy over the last {config.BUY_SELL_PRESSURE_WINDOW} sessions "
-                        "(not live order-book data). "
-                        "**Sector Trend % (10D)** — sector's average return over the last 10 sessions."
-                    )
-    
-            with st.expander("🧪 Combined picks: live score + ML (being tested, not proven)", expanded=False):
-                _render_combined_picks(scan_date, signals_df)
+    if not signals_df.empty:
+        _excel_shortlist_df = signals_df.assign(
+            reasons=signals_df["reasons"].apply(lambda r: "; ".join(r) if r else "-"),
+            score_breakdown=signals_df["score_breakdown"].apply(
+                lambda b: ", ".join(f"{k}={v}" for k, v in b.items()) if b else "-"
+            ),
+        )
+        st.download_button(
+            "📥 Download Consolidated Excel (Shortlist + Sector Data + AI Commentary)",
+            data=_build_consolidated_excel(
+                _excel_shortlist_df,
+                db_handler.get_sector_trends(scan_date),
+                db_handler.get_sector_outlook(scan_date),
+                ai_commentary,
+            ),
+            file_name=f"swingedge_report_{scan_date}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
 
-            with st.expander("🔬 Compare Stocks (side by side)", expanded=False):
-                _compare_tickers = st.multiselect(
-                    "Pick 2-4 stocks to compare",
-                    options=table_df["Ticker"].tolist(),
-                    max_selections=4,
-                    key="compare_tickers",
-                )
-                if len(_compare_tickers) < 2:
-                    st.caption("Pick at least 2 stocks to see them compared side by side.")
-                else:
-                    _compare_metrics = {}
-                    for ticker in _compare_tickers:
-                        r = signals_df[signals_df["ticker"] == ticker].iloc[0]
-                        breakdown = r["score_breakdown"] or {}
-                        _compare_metrics[ticker] = {
-                            "Score": f"{r['score']:.1f}/100",
-                            "Price": f"₹{r['close']:.2f}",
-                            "RSI": f"{r['rsi']:.1f}",
-                            "MACD-Signal Diff": f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
-                            "Nearest Fib": f"{r['nearest_fib_level']} ({r['fib_distance_pct'] * 100:.2f}% away)",
-                            "Swing Potential": f"{breakdown.get('swing', 0):.1f} / {config.SCORE_SWING_POTENTIAL} pts",
-                            "52W High": f"₹{r['week52_high']:.2f} ({r['pct_from_52w_high'] * 100:.1f}% below)",
-                            "Volume vs 20D Avg": f"{r['volume_ratio']:.2f}x",
-                            "Sector": r["sector"],
-                            "Sector Trend (10D)": f"{r['sector_trend_pct'] * 100:+.2f}%",
-                            "Signals": _signal_tags(breakdown),
-                        }
-                    # dict-of-dicts -> outer keys (tickers) become columns, inner
-                    # keys (metric names) become the row index - exactly the
-                    # transposed "one column per stock" layout compare mode wants.
-                    _compare_df = pd.DataFrame(_compare_metrics)[_compare_tickers]
-                    styled_compare = _compare_df.style.set_properties(**{
-                        "background-color": COLOR_TABLE_BG,
-                        "color": COLOR_TABLE_TEXT,
-                        "border": f"1px solid {COLOR_TABLE_GRID}",
-                    })
-                    st.dataframe(styled_compare, use_container_width=True)
-    
-            if prev_scores is not None:
-                dropped_tickers = set(prev_scores) - set(signals_df["ticker"])
-                if dropped_tickers:
-                    dropped_list = ", ".join(
-                        f"{t} ({prev_scores[t]}/100)" for t in sorted(dropped_tickers)
-                    )
-                    st.caption(f"📉 Dropped from the shortlist since {prev_scan_date}: {dropped_list}")
-    
-            selected_rows = select_event["selection"]["rows"] if select_event else []
-            sel_ticker = None
-            if selected_rows:
-                # Resolve by ticker, not raw position - table_df (what's actually
-                # displayed/selected) can be filtered (search/sector) and/or
-                # reordered (pinned rows first) relative to signals_df, so a
-                # positional index into signals_df could silently point at the
-                # wrong stock.
-                sel_ticker = table_df.iloc[selected_rows[0]]["Ticker"]
-            elif card_view and st.session_state.get("_card_selected_ticker") in table_df["Ticker"].values:
-                sel_ticker = st.session_state["_card_selected_ticker"]
-    
-            if sel_ticker:
-                sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
-    
-                _title_col, _pin_col = st.columns([5, 1])
-                with _title_col:
-                    st.markdown(f"**{sel_row['ticker']}** ({sel_row['sector']}) — score {sel_row['score']}/100")
-                with _pin_col:
-                    _is_pinned = sel_ticker in watchlist
-                    if st.button(
-                        "⭐ Unpin" if _is_pinned else "☆ Pin",
-                        key=f"pin_toggle_{sel_ticker}",
-                        use_container_width=True,
-                    ):
-                        if _is_pinned:
-                            db_handler.remove_from_watchlist(user_email, sel_ticker)
-                            st.toast(f"Unpinned {sel_ticker}")
-                        else:
-                            db_handler.add_to_watchlist(user_email, sel_ticker)
-                            st.toast(f"⭐ Pinned {sel_ticker}", icon="⭐")
-                        # Plain rerun (not scope="fragment") - Streamlit only
-                        # allows the fragment scope on a rerun triggered by
-                        # the fragment's OWN interaction dispatch, which a
-                        # manual st.rerun() call inside a button handler
-                        # doesn't reliably count as; a full rerun here is a
-                        # fine tradeoff since pinning is an occasional
-                        # action, not the frequent row-select/filter clicks
-                        # the fragment boundary is actually protecting.
-                        st.rerun()
-    
-                d1, d2, d3, d4, d5 = st.columns(5)
-                with d1:
-                    st.metric(
-                        "Nearest Fib",
-                        f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}",
-                    )
-                with d2:
-                    st.metric(
-                        "52W High", f"₹{sel_row['week52_high']:.2f}",
-                        delta=f"-{sel_row['pct_from_52w_high'] * 100:.1f}%",
-                    )
-                with d3:
-                    st.metric("Vol vs 20D Avg", f"{sel_row['volume_ratio']:.2f}x")
-                with d4:
-                    st.metric("Buy % / Sell %", f"{sel_row['buy_pct']:.0f}% / {sel_row['sell_pct']:.0f}%")
-                with d5:
-                    st.metric(
-                        f"Sector Trend ({config.SECTOR_TREND_LOOKBACK_DAYS}D)",
-                        f"{sel_row['sector_trend_pct'] * 100:+.2f}%",
-                    )
-    
-                for reason in sel_row["reasons"]:
-                    st.markdown(f"- {reason}")
-    
-                # --- AI analysis for the selected stock, inline ---------------------
-                st.markdown("#### 🤖 AI Analysis")
-                _displayed_commentary = st.session_state.get(f"regen_{scan_date}", ai_commentary)
-                _ai_section = (
-                    _split_ai_commentary(_displayed_commentary, [sel_row["ticker"]]).get(sel_row["ticker"], "")
-                    if _displayed_commentary else ""
-                )
-                if _ai_section:
-                    _btn_col, _regen_col, _ = st.columns([1, 1, 6])
-                    with _btn_col:
-                        _escaped_comm = html.escape(_ai_section)
-                        st.markdown(
-                            f'<textarea id="_ai_comm_text" style="position:fixed;left:-9999px">{_escaped_comm}</textarea>'
-                            '<button onclick="navigator.clipboard.writeText(document.getElementById(\'_ai_comm_text\').value)'
-                            '.then(()=>{{this.innerHTML=\'✅ Copied!\';setTimeout(()=>this.innerHTML=\'📋 Copy\',1500)}})"'
-                            ' style="padding:4px 12px;border-radius:4px;border:1px solid #ccc;cursor:pointer;background:transparent">📋 Copy</button>',
-                            unsafe_allow_html=True,
-                        )
-                    with _regen_col:
-                        if st.button("🔄 Regenerate", key="regen_ai_btn"):
-                            with st.spinner("Regenerating AI commentary..."):
-                                try:
-                                    _new_comm = get_ai_recommendations(signals_df)
-                                    st.session_state[f"regen_{scan_date}"] = _new_comm
-                                    st.rerun()
-                                except Exception as _e:
-                                    st.error(f"Regeneration failed: {_e}")
-                    st.markdown(_ai_section)
-                else:
-                    st.caption(
-                        "No AI write-up for this stock yet - only the top-ranked picks "
-                        "get a full Entry/Stop-Loss/Take-Profit analysis at scan time."
-                    )
-    
-                with st.expander("📊 Company Basics (promoter holding, revenue, profit)", expanded=False):
-                    _basics = fundamentals.get_company_basics(sel_row["ticker"])
-                    if _basics:
-                        _render_company_basics(_basics)
-                    else:
-                        st.caption("Could not load fundamental data for this stock.")
 
-                # --- Chart analysis for the selected stock, inline ------------------
-                st.markdown("#### 📐 Fibonacci Retracement Chart")
-                _render_chart_analysis(sel_row)
+    with st.expander(
+        f"📐 How the score is calculated (max "
+        f"{config.SCORE_FIB_KEY_LEVEL + config.SCORE_RSI_EXTREME + config.SCORE_MACD_PROXIMITY + config.SCORE_SWING_POTENTIAL + config.SCORE_SECTOR_TREND})",
+        expanded=False,
+    ):
+        st.markdown(
+            f"""
+| # | Component | Max points | Awarded when... |
+|---|---|---|---|
+| 1 | Fibonacci proximity | **{config.SCORE_FIB_KEY_LEVEL}** | Price is within {config.FIB_PROXIMITY_PCT * 100:.0f}% of a **key** level (50% / 61.8%) |
+| 1b | (or) | **{config.SCORE_FIB_OTHER_LEVEL}** | ...or within {config.FIB_PROXIMITY_PCT * 100:.0f}% of any other level (0% / 23.6% / 38.2% / 100%) |
+| 2 | RSI recovering | **{config.SCORE_RSI_EXTREME}** | RSI(14) < 50 **and** rising vs. the previous session - full points at <= {config.RSI_OVERSOLD}, tapering to 0 as RSI approaches 50. A low-but-still-falling RSI scores 0 (not a confirmed reversal). |
+| 3 | MACD confirmed crossover | **{config.SCORE_MACD_PROXIMITY}** | MACD **actually crossed above** Signal within the last {config.MACD_CROSSOVER_LOOKBACK_DAYS} sessions - full points today, tapering as it ages. Merely "converging toward" a crossover that hasn't happened yet scores 0. |
+| 4 | Swing potential | **{config.SCORE_SWING_POTENTIAL}** | Blend of room to the recent swing high (primary) and this stock's own median historical up-leg size over the last {config.SWING_LOOKBACK_DAYS} sessions (secondary) - full points at/above a {config.SWING_TARGET_PCT * 100:.1f}% blended figure. Independent of RSI/MACD - asks whether the stock can even deliver a worthwhile move. |
+| 5 | Sector trend alignment | **{config.SCORE_SECTOR_TREND}** | Stock's bullish bias is confirmed by its sector's {config.SECTOR_TREND_LOOKBACK_DAYS}-day average return moving >= {config.SECTOR_TREND_THRESHOLD * 100:.1f}% the same direction |
+| | **Total (best case)** | **{config.SCORE_FIB_KEY_LEVEL + config.SCORE_RSI_EXTREME + config.SCORE_MACD_PROXIMITY + config.SCORE_SWING_POTENTIAL + config.SCORE_SECTOR_TREND}** | 1 (key level) + 2 + 3 + 4 + 5 |
 
-        _render_shortlist_interactive()
+Volume is shown for context but is **not scored** - a volume spike with no
+RSI/MACD signal behind it was letting weak setups qualify on volume alone.
+Items 1/1b are mutually exclusive (only the nearest Fib level counts), and
+only score when the {config.FIB_LOOKBACK_DAYS}-day low came before the high
+(a real pullback). If the high came first the stock has been falling, the
+level is overhead resistance rather than support, and it scores 0. Item 5
+is intentionally a small/secondary factor - sector trend never decides a
+setup on its own, it only adds a bit of conviction when it agrees with the
+stock's own signals.
+            """
+        )
+
 
 # ---------------------------------------------------------------------------
 # Tab 4: Custom Analysis - on-demand AI Entry/Stop-Loss/Take-Profit write-up
@@ -2168,6 +2435,12 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             "Offline research only — not wired into the live Shortlist. Run "
             "`python -m ml.backfill` to (re)train and refresh these numbers."
         )
+
+        # Verdict card from the live forward-tracking log (shadow_picks).
+        # Only computed while this tab is open: it downloads prices (cached 1h).
+        if active_tab == TAB_ML:
+            _vs, _vd = _load_shadow_report()
+            _render_ml_verdict_card(_vd if _vd is not None else pd.DataFrame())
 
         with st.expander("🧪 Shadow tracking: live score vs live + ML blends (fresh data)", expanded=False):
             st.caption(
@@ -2409,7 +2682,7 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
                             "avg_days_held": _cs["days_held"]["mean"],
                         })
                     st.dataframe(pd.DataFrame(_comp_rows), use_container_width=True, hide_index=True)
-                    if any(c["resolved"] < 20 for c in _comparison.values()):  # matches ml.forward_validation.MIN_REPORT_N
+                    if any(c["resolved_n"] < 20 for c in _comparison.values()):  # matches ml.forward_validation.MIN_REPORT_N
                         st.caption(
                             "One or more models still have a small resolved sample — treat any gap between "
                             "models as noise until each has accumulated more resolved predictions."

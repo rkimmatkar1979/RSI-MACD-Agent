@@ -519,4 +519,7 @@ def generate_shortlist(tickers=None, progress_callback=None):
                 "weaker or exploratory setup."
             ]
 
-    return shortlist_df[SHORTLIST_COLUMNS], sector_trend_df
+    shortlist_df = shortlist_df[SHORTLIST_COLUMNS]
+    # Display-only: how many tickers actually loaded (Shortlist health bar).
+    shortlist_df.attrs["loaded_count"] = len(results)
+    return shortlist_df, sector_trend_df

@@ -132,6 +132,8 @@ The lower the RSI when it turns up, the deeper the dip, and the more points it g
 | Price within 1% of the **23.6% or 38.2%** level | 5 |
 | Not near any level | 0 |
 
+**The order of the high and the low matters.** These levels are only a floor when the stock went **up first** (the 90-day low came *before* the 90-day high) and is now pulling back. If the high came first, the stock has been **falling**, and the same levels act as a **ceiling** where a bounce often stalls. In that case the stock gets **0 Fibonacci points**, and the app says why in the reasons.
+
 This check has the smallest weight because it matters the least.
 
 ### 3.5 Sector tailwind (max 5 points)

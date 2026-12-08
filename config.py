@@ -188,7 +188,7 @@ SCORE_VOLUME = 15
 SCORE_SWING_POTENTIAL = 30
 SCORE_SECTOR_TREND = 5
 
-SHORTLIST_MAX_SIZE = 13
+SHORTLIST_MAX_SIZE = 15
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
 
 # ---------------------------------------------------------------------------
@@ -211,7 +211,7 @@ LLM_MODEL = _get_setting("LLM_MODEL", "openai/gpt-oss-120b")
 LLM_TIMEOUT_SECONDS = 60
 
 # How many top-ranked shortlist entries get a full Entry/SL/TP write-up.
-AI_TOP_PICKS_COUNT = 13
+AI_TOP_PICKS_COUNT = 15
 # Recent news headlines fetched per ticker (via yfinance) for AI context.
 NEWS_HEADLINE_COUNT = 3
 # Minimum tickers required for a Custom Analysis request (keeps each LLM
@@ -260,9 +260,10 @@ AUTH_ADMIN_EMAILS = {
 # ---------------------------------------------------------------------------
 # Scan Universe
 # ---------------------------------------------------------------------------
-# Nifty 100 (top 100 by market cap on NSE) - official constituent list.
+# Nifty 100 (top 100 by market cap on NSE) - official constituent list,
+# synced with NSE's ind_nifty100list.csv on 2026-12-08.
 # NOTE: NSE Indices reconstitutes this semi-annually (March/September).
-# Verify/update against the official list at niftyindices.com.
+# Re-sync from https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv
 NIFTY_100_TICKERS = [
     # --- Banking ---
     "AXISBANK.NS", "BANKBARODA.NS", "CANBK.NS", "HDFCBANK.NS", "ICICIBANK.NS",
@@ -270,7 +271,7 @@ NIFTY_100_TICKERS = [
     # --- Financial Services ---
     "BAJFINANCE.NS", "BAJAJFINSV.NS", "BAJAJHLDNG.NS", "CHOLAFIN.NS", "HDFCAMC.NS",
     "HDFCLIFE.NS", "IRFC.NS", "JIOFIN.NS", "MUTHOOTFIN.NS", "PFC.NS",
-    "RECLTD.NS", "SBILIFE.NS", "SHRIRAMFIN.NS", "TATACAP.NS",
+    "SBILIFE.NS", "SHRIRAMFIN.NS", "TATACAP.NS", "BSE.NS",
     # --- IT ---
     "HCLTECH.NS", "INFY.NS", "LTM.NS", "TCS.NS", "TECHM.NS",
     "WIPRO.NS",
@@ -281,18 +282,18 @@ NIFTY_100_TICKERS = [
     "APOLLOHOSP.NS", "MAXHEALTH.NS",
     # --- FMCG ---
     "BRITANNIA.NS", "GODREJCP.NS", "HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS",
-    "TATACONSUM.NS", "UNITDSPR.NS", "VBL.NS",
+    "TATACONSUM.NS", "VBL.NS",
     # --- Auto & Auto Ancillaries ---
     "BAJAJ-AUTO.NS", "BOSCHLTD.NS", "EICHERMOT.NS", "HYUNDAI.NS", "M&M.NS",
     "MARUTI.NS", "MOTHERSON.NS", "TVSMOTOR.NS", "TMCV.NS", "TMPV.NS",
     # --- Consumer Durables ---
     "ASIANPAINT.NS", "TITAN.NS",
     # --- Consumer Services ---
-    "DMART.NS", "ETERNAL.NS", "INDHOTEL.NS", "TRENT.NS",
+    "DMART.NS", "ETERNAL.NS", "TRENT.NS",
     # --- Infrastructure ---
-    "ADANIPORTS.NS", "INDIGO.NS", "LT.NS",
+    "ADANIPORTS.NS", "INDIGO.NS", "LT.NS", "POLYCAB.NS",
     # --- Cement ---
-    "AMBUJACEM.NS", "GRASIM.NS", "SHREECEM.NS", "ULTRACEMCO.NS",
+    "AMBUJACEM.NS", "GRASIM.NS", "ULTRACEMCO.NS",
     # --- Chemicals ---
     "PIDILITIND.NS", "SOLARINDS.NS",
     # --- Oil & Gas ---
@@ -302,79 +303,77 @@ NIFTY_100_TICKERS = [
     "TATAPOWER.NS",
     # --- Metals & Mining ---
     "ADANIENT.NS", "COALINDIA.NS", "HINDALCO.NS", "HINDZINC.NS", "JSWSTEEL.NS",
-    "JINDALSTEL.NS", "TATASTEEL.NS", "VEDL.NS",
+    "JINDALSTEL.NS", "TATASTEEL.NS", "VEDL.NS", "VAML.NS",
     # --- Realty ---
-    "DLF.NS", "LODHA.NS",
+    "DLF.NS",
     # --- Telecom ---
-    "BHARTIARTL.NS",
+    "BHARTIARTL.NS", "IDEA.NS",
     # --- Capital Goods ---
     "ABB.NS", "BEL.NS", "CGPOWER.NS", "CUMMINSIND.NS", "HAL.NS",
-    "MAZDOCK.NS", "ENRIN.NS", "SIEMENS.NS",
+    "MAZDOCK.NS", "ENRIN.NS", "SIEMENS.NS", "POWERINDIA.NS",
 ]
 
-# Nifty Midcap 150 (rank ~101-250 by market cap) - official constituent list.
-# NOTE: reconstituted quarterly - verify/update periodically.
+# Nifty Midcap 150 (rank ~101-250 by market cap) - official constituent list,
+# synced with NSE's ind_niftymidcap150list.csv on 2026-12-08.
+# NOTE: reconstituted semi-annually, plus ad-hoc replacements - re-sync from
+# https://nsearchives.nseindia.com/content/indices/ind_niftymidcap150list.csv
 NIFTY_MIDCAP_150_TICKERS = [
     # --- Banking ---
     "AUBANK.NS", "BANKINDIA.NS", "MAHABANK.NS", "FEDERALBNK.NS", "IDFCFIRSTB.NS",
-    "INDIANB.NS", "INDUSINDBK.NS", "YESBANK.NS",
+    "INDIANB.NS", "INDUSINDBK.NS", "YESBANK.NS", "IOB.NS",
     # --- Financial Services ---
-    "360ONE.NS", "ABCAPITAL.NS", "AIIL.NS", "BSE.NS", "BAJAJHFL.NS",
-    "GROWW.NS", "CRISIL.NS", "GICRE.NS", "HDBFS.NS", "HUDCO.NS",
-    "ICICIGI.NS", "ICICIAMC.NS", "ICICIPRULI.NS", "IREDA.NS", "LTF.NS",
-    "LICHSGFIN.NS", "LICI.NS", "M&MFIN.NS", "MFSL.NS", "MOTILALOFS.NS",
-    "MCX.NS", "NAM-INDIA.NS", "PAYTM.NS", "POLICYBZR.NS", "SBICARD.NS",
-    "SUNDARMFIN.NS", "TATAINVEST.NS", "NIACL.NS",
+    "360ONE.NS", "ABCAPITAL.NS", "AIIL.NS", "BAJAJHFL.NS", "GROWW.NS",
+    "CRISIL.NS", "GICRE.NS", "HDBFS.NS", "HUDCO.NS", "ICICIGI.NS",
+    "ICICIAMC.NS", "IREDA.NS", "LTF.NS", "LICHSGFIN.NS", "LICI.NS",
+    "M&MFIN.NS", "MFSL.NS", "MOTILALOFS.NS", "MCX.NS", "NAM-INDIA.NS",
+    "PAYTM.NS", "POLICYBZR.NS", "SBICARD.NS", "SUNDARMFIN.NS", "TATAINVEST.NS",
+    "ICICILIFE.NS", "PIRAMALFIN.NS", "RECLTD.NS",
     # --- IT ---
-    "COFORGE.NS", "HEXT.NS", "KPITTECH.NS", "LTTS.NS", "MPHASIS.NS",
-    "OFSS.NS", "PERSISTENT.NS", "TATAELXSI.NS",
+    "COFORGE.NS", "HEXT.NS", "LTTS.NS", "MPHASIS.NS", "OFSS.NS",
+    "PERSISTENT.NS",
     # --- Pharma ---
     "ABBOTINDIA.NS", "AJANTPHARM.NS", "ALKEM.NS", "ANTHEM.NS", "AUROPHARMA.NS",
     "BIOCON.NS", "GLAXO.NS", "GLENMARK.NS", "IPCALAB.NS", "LAURUSLABS.NS",
     "LUPIN.NS", "MANKIND.NS",
     # --- Healthcare ---
-    "FORTIS.NS", "MEDANTA.NS",
+    "FORTIS.NS", "MEDANTA.NS", "ASTERDM.NS", "NH.NS",
     # --- FMCG ---
-    "AWL.NS", "COLPAL.NS", "DABUR.NS", "GODFRYPHLP.NS", "MARICO.NS",
-    "PATANJALI.NS", "RADICO.NS", "UBL.NS",
+    "COLPAL.NS", "DABUR.NS", "GODFRYPHLP.NS", "MARICO.NS", "PATANJALI.NS",
+    "RADICO.NS", "UBL.NS", "UNITDSPR.NS",
     # --- Auto & Auto Ancillaries ---
-    "APOLLOTYRE.NS", "ASHOKLEY.NS", "BALKRISIND.NS", "BHARATFORG.NS", "ENDURANCE.NS",
-    "EXIDEIND.NS", "HEROMOTOCO.NS", "MRF.NS", "SCHAEFFLER.NS", "TIINDIA.NS",
-    "UNOMINDA.NS",
+    "ASHOKLEY.NS", "BALKRISIND.NS", "BHARATFORG.NS", "ENDURANCE.NS", "EXIDEIND.NS",
+    "HEROMOTOCO.NS", "MRF.NS", "SCHAEFFLER.NS", "TIINDIA.NS", "UNOMINDA.NS",
     # --- Consumer Durables ---
     "ASTRAL.NS", "BERGEPAINT.NS", "BLUESTARCO.NS", "DIXON.NS", "HAVELLS.NS",
     "KALYANKJIL.NS", "LGEINDIA.NS", "VOLTAS.NS",
     # --- Consumer Services ---
     "NYKAA.NS", "ITCHOTELS.NS", "IRCTC.NS", "NAUKRI.NS", "JUBLFOOD.NS",
-    "LENSKART.NS", "SWIGGY.NS", "VMM.NS",
+    "LENSKART.NS", "SWIGGY.NS", "VMM.NS", "INDHOTEL.NS", "MEESHO.NS",
     # --- Infrastructure ---
     "AIAENG.NS", "APARINDS.NS", "BDL.NS", "BHEL.NS", "COCHINSHIP.NS",
     "CONCOR.NS", "ESCORTS.NS", "GMRAIRPORT.NS", "JSWINFRA.NS", "KEI.NS",
-    "POLYCAB.NS", "RVNL.NS", "SUPREMEIND.NS", "THERMAX.NS",
+    "RVNL.NS", "SUPREMEIND.NS", "THERMAX.NS",
     # --- Cement ---
-    "ACC.NS", "DALBHARAT.NS", "JKCEMENT.NS",
+    "DALBHARAT.NS", "JKCEMENT.NS", "SHREECEM.NS",
     # --- Chemicals ---
     "COROMANDEL.NS", "GODREJIND.NS", "FLUOROCHEM.NS", "LINDEINDIA.NS", "PIIND.NS",
-    "SRF.NS", "UPL.NS",
+    "SRF.NS", "UPL.NS", "FACT.NS",
     # --- Oil & Gas ---
     "ATGL.NS", "HINDPETRO.NS", "OIL.NS", "PETRONET.NS",
     # --- Power ---
-    "JSWENERGY.NS", "NHPC.NS", "NLCINDIA.NS", "NTPCGREEN.NS", "SJVN.NS",
-    "TORNTPOWER.NS",
+    "JSWENERGY.NS", "NHPC.NS", "NLCINDIA.NS", "NTPCGREEN.NS", "TORNTPOWER.NS",
     # --- Metals & Mining ---
     "APLAPOLLO.NS", "JSL.NS", "LLOYDSME.NS", "NMDC.NS", "NATIONALUM.NS",
-    "SAIL.NS",
+    "SAIL.NS", "HINDCOPPER.NS",
     # --- Realty ---
-    "GODREJPROP.NS", "OBEROIRLTY.NS", "PHOENIXLTD.NS", "PRESTIGE.NS",
+    "GODREJPROP.NS", "OBEROIRLTY.NS", "PHOENIXLTD.NS", "PRESTIGE.NS", "EMBASSY.NS",
+    "LODHA.NS",
     # --- Telecom ---
-    "BHARTIHEXA.NS", "INDUSTOWER.NS", "TATACOMM.NS", "IDEA.NS",
+    "BHARTIHEXA.NS", "INDUSTOWER.NS", "TATACOMM.NS",
     # --- Textiles ---
     "KPRMILL.NS", "PAGEIND.NS",
     # --- Capital Goods ---
-    "GVT&D.NS", "POWERINDIA.NS", "HONAUT.NS", "PREMIERENE.NS", "SUZLON.NS",
-    "WAAREEENER.NS",
-    # --- Other ---
-    "3MINDIA.NS",
+    "GVT&D.NS", "PREMIERENE.NS", "SUZLON.NS", "WAAREEENER.NS",
 ]
 
 # Nifty Smallcap 50 (rank ~251-300 by market cap) - official constituent list.
@@ -555,4 +554,11 @@ SECTOR_MAP = {
     "SUZLON.NS": "Capital Goods", "WAAREEENER.NS": "Capital Goods",
     # --- Other ---
     "3MINDIA.NS": "Other",
+    # --- Added with the Dec 2026 constituent sync ---
+    "EMBASSY.NS": "Realty",
+    "FACT.NS": "Chemicals",
+    "ICICILIFE.NS": "Financial Services",
+    "IOB.NS": "Banking",
+    "MEESHO.NS": "Consumer Services",
+    "VAML.NS": "Metals & Mining",
 }

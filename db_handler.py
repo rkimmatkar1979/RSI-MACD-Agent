@@ -329,11 +329,45 @@ def init_db():
                 ON shadow_picks(scan_date, variant, ticker)
             """)
 
+            # Full ML-2 / 70-30 ranking of every stock in the dip pool for a
+            # shadow scan date (shadow_picks above only keeps each top 15),
+            # so the Shortlist can show "#23" for a stock outside the
+            # combined top 15. Display only - never fed back into scoring.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS shadow_ranks (
+                    scan_date TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    live_score REAL,
+                    ml_rank REAL,
+                    blend70_score REAL,
+                    blend70_rank INTEGER,
+                    pool_size INTEGER,
+                    PRIMARY KEY (scan_date, ticker)
+                )
+            """)
+
+            # One row per app scan (keyed by the app's scan_date): whether
+            # the background ML-2 shadow run is still running, done or
+            # failed - drives the Shortlist health bar and auto-refresh.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS shadow_runs (
+                    run_key TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    shadow_scan_date TEXT,
+                    message TEXT,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+
             # Migration: add sector_outlook to a scans table created before
             # the sector-trend panel existed.
             existing_scan_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scans)")}
             if "sector_outlook" not in existing_scan_cols:
                 conn.execute("ALTER TABLE scans ADD COLUMN sector_outlook TEXT")
+            # Migration: how many tickers actually loaded in the scan (for
+            # the Shortlist health bar). NULL on scans saved before this.
+            if "loaded_count" not in existing_scan_cols:
+                conn.execute("ALTER TABLE scans ADD COLUMN loaded_count INTEGER")
 
             # Migration: add status to a table created by an older version.
             existing_user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(authorized_users)")}
@@ -409,7 +443,8 @@ def _run_atomic(conn, stmts):
             conn.execute(sql, params)
 
 
-def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_df=None, sector_outlook=None):
+def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_df=None, sector_outlook=None,
+                      loaded_count=None):
     """
     Persists a scan's shortlist + AI commentary + sector trend/outlook under
     today's date.
@@ -441,10 +476,12 @@ def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_d
         (
             """
             INSERT OR REPLACE INTO scans
-                (scan_date, scan_timestamp, ai_commentary, universe_size, shortlist_size, sector_outlook)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (scan_date, scan_timestamp, ai_commentary, universe_size, shortlist_size, sector_outlook,
+                 loaded_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (scan_date, scan_timestamp, ai_commentary, universe_size, len(shortlist_df), sector_outlook),
+            (scan_date, scan_timestamp, ai_commentary, universe_size, len(shortlist_df), sector_outlook,
+             None if loaded_count is None else int(loaded_count)),
         ),
     ]
 
@@ -1240,3 +1277,90 @@ def get_shadow_picks_near(scan_date, max_days_back=4):
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to fetch shadow_picks near {scan_date}: {e}")
         return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+
+
+def get_scan_meta(scan_date):
+    """
+    {scan_timestamp, universe_size, loaded_count} for one scan date (uncached
+    - a single tiny row, read by the Shortlist health bar). Empty dict if the
+    scan isn't found. loaded_count is None for scans saved before it existed.
+    """
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT * FROM scans WHERE scan_date = ?", (scan_date,)).fetchone()
+        if row is None:
+            return {}
+        row = dict(row)
+        return {k: row.get(k) for k in ("scan_timestamp", "universe_size", "loaded_count")}
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch scan meta for {scan_date}: {e}")
+        return {}
+
+
+SHADOW_RANKS_COLUMNS = ["scan_date", "ticker", "live_score", "ml_rank", "blend70_score", "blend70_rank", "pool_size"]
+
+
+def save_shadow_ranks(rows):
+    """Full 70/30 ranking of one shadow scan date (see ml/shadow_picks.py). INSERT OR IGNORE, so a re-run is a no-op."""
+    if not rows:
+        return 0
+
+    def _f(v):
+        return None if v is None or (isinstance(v, float) and v != v) else float(v)
+
+    try:
+        with get_connection() as conn:
+            for r in rows:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO shadow_ranks
+                        (scan_date, ticker, live_score, ml_rank, blend70_score, blend70_rank, pool_size)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (r["scan_date"], r["ticker"], _f(r.get("live_score")), _f(r.get("ml_rank")),
+                     _f(r.get("blend70_score")),
+                     None if r.get("blend70_rank") is None else int(r["blend70_rank"]),
+                     None if r.get("pool_size") is None else int(r["pool_size"])),
+                )
+        return len(rows)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to save shadow_ranks: {e}")
+        raise
+
+
+def get_shadow_ranks(shadow_scan_date):
+    """Every shadow_ranks row for one shadow scan date (empty DataFrame with columns if none / on error)."""
+    try:
+        with get_connection() as conn:
+            rows = conn.execute("SELECT * FROM shadow_ranks WHERE scan_date = ?", (shadow_scan_date,)).fetchall()
+        return pd.DataFrame([dict(r) for r in rows]) if rows else pd.DataFrame(columns=SHADOW_RANKS_COLUMNS)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch shadow_ranks for {shadow_scan_date}: {e}")
+        return pd.DataFrame(columns=SHADOW_RANKS_COLUMNS)
+
+
+def set_shadow_run(run_key, status, shadow_scan_date=None, message=None):
+    """Records the background ML-2 shadow run's state ('running' / 'done' / 'failed') for one app scan date."""
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO shadow_runs (run_key, status, shadow_scan_date, message, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (str(run_key), status, shadow_scan_date, (message or "")[:500],
+                 datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            )
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to record shadow run {run_key}: {e}")
+
+
+def get_shadow_run(run_key):
+    """The shadow_runs row for one app scan date as a dict, or None."""
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT * FROM shadow_runs WHERE run_key = ?", (str(run_key),)).fetchone()
+        return dict(row) if row is not None else None
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch shadow run {run_key}: {e}")
+        return None

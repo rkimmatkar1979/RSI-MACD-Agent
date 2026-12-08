@@ -10,6 +10,7 @@ Provides:
     the latest indicator values, used by strategy.py
 """
 
+import time
 from datetime import datetime, time as dtime
 
 import numpy as np
@@ -48,7 +49,50 @@ def is_market_open():
     return open_t <= now.time() <= close_t
 
 
+FETCH_ATTEMPTS = 2           # one retry
+FETCH_RETRY_BACKOFF_SEC = 1.5
+
+
+class _FetchFailed(Exception):
+    """Raised inside the cached fetch on a download failure, so the failure is NOT cached."""
+
+
+def _download_once(ticker, period, interval):
+    df = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=True)
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        if "Close" in df.columns.get_level_values(0):
+            df.columns = df.columns.get_level_values(0)
+        else:
+            df.columns = df.columns.get_level_values(1)
+    return df.dropna(how="any")
+
+
 @st.cache_data(ttl=config.PRICE_DATA_CACHE_TTL, show_spinner=False)
+def _fetch_data_cached(ticker, period, interval):
+    last_err = None
+    for attempt in range(FETCH_ATTEMPTS):
+        try:
+            df = _download_once(ticker, period, interval)
+            if df is not None and not df.empty:
+                break
+            last_err = "no data returned"
+        except Exception as e:  # network blip, Yahoo throttling, parse error
+            last_err = e
+        if attempt + 1 < FETCH_ATTEMPTS:
+            time.sleep(FETCH_RETRY_BACKOFF_SEC * (attempt + 1))
+    else:
+        raise _FetchFailed(f"{ticker}: {last_err} (after {FETCH_ATTEMPTS} attempts)")
+
+    min_required = config.FIB_LOOKBACK_DAYS + config.MACD_SLOW
+    if len(df) < min_required:
+        print(f"[ta_engine] Insufficient history for {ticker} "
+              f"({len(df)} rows, need >= {min_required})")
+        return None  # a real (cacheable) answer, not a transient failure
+    return df
+
+
 def fetch_data(ticker, period=config.DATA_PERIOD, interval=config.DATA_INTERVAL):
     """
     Downloads OHLCV history for a ticker.
@@ -59,31 +103,19 @@ def fetch_data(ticker, period=config.DATA_PERIOD, interval=config.DATA_INTERVAL)
     etc. reflect genuinely current intraday price action rather than being
     stale for up to an hour.
 
+    Each ticker is fetched in isolation with FETCH_ATTEMPTS tries and a
+    short backoff; a failed download is never cached (the next call tries
+    again) and never raises - one bad symbol can't break a scan.
+
     Returns a DataFrame indexed by date with Open/High/Low/Close/Volume
     columns, or None if the data could not be fetched or is insufficient
     for the configured indicator lookbacks.
     """
     try:
-        df = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=True)
-        if df is None or df.empty:
-            print(f"[ta_engine] No data returned for {ticker}")
-            return None
-
-        if isinstance(df.columns, pd.MultiIndex):
-            if "Close" in df.columns.get_level_values(0):
-                df.columns = df.columns.get_level_values(0)
-            else:
-                df.columns = df.columns.get_level_values(1)
-
-        df = df.dropna(how="any")
-
-        min_required = config.FIB_LOOKBACK_DAYS + config.MACD_SLOW
-        if len(df) < min_required:
-            print(f"[ta_engine] Insufficient history for {ticker} "
-                  f"({len(df)} rows, need >= {min_required})")
-            return None
-
-        return df
+        return _fetch_data_cached(ticker, period, interval)
+    except _FetchFailed as e:
+        print(f"[ta_engine] Failed to fetch data for {e}")
+        return None
     except Exception as e:
         print(f"[ta_engine] Failed to fetch data for {ticker}: {e}")
         return None

@@ -19,7 +19,9 @@ indicate whether the data reflects a live session or the last closed
 session.
 """
 
+import os
 import threading
+import time
 from datetime import datetime
 
 import config
@@ -38,17 +40,34 @@ def run_pipeline(tickers=None, progress_callback=None):
 
     Returns (shortlist_df, ai_commentary, scan_date).
     """
+    # One pipeline at a time per process: a manual "Run Full Scan Now"
+    # click while the automatic scan is still running would otherwise run
+    # a second full scan and re-fire the background ML loggers.
+    if not _pipeline_lock.acquire(blocking=False):
+        raise RuntimeError("Another scan is already running - wait a couple of minutes and refresh.")
+    try:
+        return _run_pipeline_locked(tickers, progress_callback)
+    finally:
+        _pipeline_lock.release()
+
+
+_pipeline_lock = threading.Lock()
+
+
+def _run_pipeline_locked(tickers, progress_callback):
     db_handler.init_db()
 
     if tickers is None:
         tickers = config.SCAN_UNIVERSE
 
     shortlist, sector_trend_df = generate_shortlist(tickers=tickers, progress_callback=progress_callback)
+    loaded_count = shortlist.attrs.get("loaded_count")
     ai_commentary = get_ai_recommendations(shortlist)
     sector_outlook = get_sector_outlook(sector_trend_df)
     scan_date = db_handler.save_scan_results(
         shortlist, ai_commentary, universe_size=len(tickers),
         sector_trend_df=sector_trend_df, sector_outlook=sector_outlook,
+        loaded_count=loaded_count,
     )
 
     # Fire-and-forget: logs/resolves the experimental ML model's paper-trade
@@ -69,7 +88,7 @@ def run_pipeline(tickers=None, progress_callback=None):
     # today, for comparison on fresh data. Full-universe scans only; never
     # touches the shortlist above.
     if list(tickers) == list(config.SCAN_UNIVERSE):
-        run_shadow_picks_in_background()
+        run_shadow_picks_in_background(run_key=scan_date)
 
     return shortlist, ai_commentary, scan_date
 
@@ -83,6 +102,40 @@ def run_pipeline(tickers=None, progress_callback=None):
 # valid process-wide lock; it resets (and a fresh auto-scan can fire again)
 # if the process restarts, which is fine - worst case is one extra scan.
 _auto_scan_state = {"triggered_date": None, "lock": threading.Lock()}
+
+# File-based scan lock with a short TTL, on top of the in-memory guard
+# above: it also covers a process restart (Streamlit Cloud waking up, a
+# redeploy) or a second worker process, where the in-memory dict starts
+# empty. A lock older than SCAN_LOCK_TTL_SECONDS is treated as stale (a
+# crashed scan must not block the next day's / next attempt's scan).
+SCAN_LOCK_TTL_SECONDS = 120
+SCAN_LOCK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".auto_scan.lock")
+
+
+def _acquire_scan_lock(ttl=SCAN_LOCK_TTL_SECONDS, path=SCAN_LOCK_PATH):
+    """True if this caller now holds the lock; False if another holder took it less than `ttl` seconds ago."""
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w") as f:
+                f.write(str(time.time()))
+            return True
+        except FileExistsError:
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                continue  # vanished in between - retry the create
+            if age < ttl:
+                return False
+            try:
+                os.remove(path)  # stale - clear it and retry once
+            except OSError:
+                pass
+        except OSError as e:
+            # Read-only / unwritable filesystem: fall back to the in-memory guard only.
+            print(f"[scheduler] scan lock unavailable ({e}) - using in-memory guard only")
+            return True
+    return False
 
 
 def should_auto_scan():
@@ -108,9 +161,16 @@ def should_auto_scan():
     with _auto_scan_state["lock"]:
         if _auto_scan_state["triggered_date"] == today:
             return False
+        if today in db_handler.get_available_scan_dates():
+            _auto_scan_state["triggered_date"] = today
+            return False
+        if not _acquire_scan_lock():
+            # Another process / session started the scan under two minutes
+            # ago - don't start a duplicate, and don't mark today as done
+            # here either (that scan may still fail).
+            return False
         _auto_scan_state["triggered_date"] = today
-
-    return today not in db_handler.get_available_scan_dates()
+    return True
 
 
 if __name__ == "__main__":

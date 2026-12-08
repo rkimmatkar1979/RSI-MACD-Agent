@@ -505,6 +505,14 @@ def analyze_ticker(ticker):
         close = float(latest["Close"])
         levels, peak, trough = calculate_fibonacci_levels(df)
         level_name, level_price, distance_pct = nearest_fib_level(close, levels)
+        # Retracement levels are pullback SUPPORT only when the range's low
+        # came before its high (an up-leg now pulling back). If the high came
+        # first, the stock fell from it and the same levels sit overhead as
+        # resistance to any bounce - strategy.score_setup gives no Fib points then.
+        fib_window = df.tail(config.FIB_LOOKBACK_DAYS)
+        fib_low_before_high = bool(
+            fib_window["Low"].to_numpy().argmin() < fib_window["High"].to_numpy().argmax()
+        )
         macd_near_cross = macd_crossover_proximity(df)
         macd_bullish_crossover_bars_ago = macd_recent_bullish_crossover(df)
         macd_hist_scale = macd_histogram_scale(df)
@@ -538,6 +546,7 @@ def analyze_ticker(ticker):
             "fib_distance_pct": float(distance_pct),
             "fib_high": peak,
             "fib_low": trough,
+            "fib_low_before_high": fib_low_before_high,
             "median_up_swing_pct": median_up_swing,
             "week52_high": week52_high,
             "week52_low": week52_low,

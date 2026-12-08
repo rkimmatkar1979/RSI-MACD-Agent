@@ -14,6 +14,9 @@ SCORE FORMULA (max 100, computed in score_setup()):
        5 pts (SCORE_FIB_OTHER_LEVEL) if within FIB_PROXIMITY_PCT of any
             other level (0%/23.6%/38.2%/100%)
         0 pts otherwise (mutually exclusive - only the nearest level counts)
+       Only scored when the 90-day low came BEFORE the 90-day high (a real
+       pullback, so the levels are support). If the high came first the
+       stock fell from it, the levels are overhead resistance, and it's 0.
 
   2. RSI recovering (max SCORE_RSI_EXTREME = 25):
        Scores ONLY when RSI(14) < 50 AND rising vs. the previous session -
@@ -126,7 +129,20 @@ def score_setup(analysis, sector_trend_pct):
     sector_score = 0
 
     # --- Fibonacci proximity (max SCORE_FIB_KEY_LEVEL) -------------------------------------
-    if analysis["fib_distance_pct"] <= config.FIB_PROXIMITY_PCT:
+    # Only a real pullback (90-day low before the 90-day high) makes these
+    # levels support. If the high came first, the stock has been falling and
+    # the same levels sit overhead as resistance to a bounce - no points.
+    near_fib = analysis["fib_distance_pct"] <= config.FIB_PROXIMITY_PCT
+    fib_is_support = analysis.get("fib_low_before_high", True)
+    if near_fib and not fib_is_support:
+        reasons.append(
+            f"Price ({analysis['close']:.2f}) is near the {analysis['nearest_fib_level']} "
+            f"Fibonacci level ({analysis['nearest_fib_price']:.2f}), but its "
+            f"{config.FIB_LOOKBACK_DAYS}-day high came before its low - the stock has been "
+            "falling, so this level is overhead resistance to a bounce rather than "
+            "support, and it doesn't add to the score."
+        )
+    elif near_fib:
         level_name = analysis["nearest_fib_level"]
         level_pct = float(level_name.strip("%")) / 100
         is_key_level = any(abs(level_pct - k) < 1e-6 for k in config.FIB_KEY_LEVELS)

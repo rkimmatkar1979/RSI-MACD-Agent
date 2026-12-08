@@ -1,0 +1,431 @@
+# SwingEdge – Full App Documentation
+
+*Last updated: 8 December 2026*
+
+> **For an AI assistant reading this:** this file is a complete briefing on the SwingEdge app. It covers the owner's goal, how the app works, the exact scoring formula, the current performance numbers (KPIs) and what has already been tested. Read section 1 first: it lists the rules the owner cares about most. Explain things to the owner in **plain words**, with examples and rupee amounts. Avoid jargon. If you must use a technical term, explain it.
+
+---
+
+## Contents
+
+1. [The owner's objective and ground rules](#1-the-owners-objective-and-ground-rules)
+2. [What the app is](#2-what-the-app-is)
+3. [Which stocks it scans](#3-which-stocks-it-scans)
+4. [How a scan works, step by step](#4-how-a-scan-works-step-by-step)
+5. [The scoring formula (out of 100)](#5-the-scoring-formula-out-of-100)
+6. [How the top 15 shortlist is made](#6-how-the-top-15-shortlist-is-made)
+7. [The app's screens (tabs) and features](#7-the-apps-screens-tabs-and-features)
+8. [Current KPIs: how well the method performs](#8-current-kpis-how-well-the-method-performs)
+9. [How the KPIs were measured](#9-how-the-kpis-were-measured)
+10. [What has already been tested (don't re-suggest these)](#10-what-has-already-been-tested-dont-re-suggest-these)
+11. [Settings reference](#11-settings-reference)
+12. [Files and code map](#12-files-and-code-map)
+13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
+14. [Glossary](#14-glossary)
+
+---
+
+## 1. The owner's objective and ground rules
+
+### The objective
+
+SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
+
+- It finds stocks that have **fallen from a recent high and are starting to turn back up**.
+- It tells the owner **what to buy**. The owner decides **when to sell**.
+- The target is roughly **+8% to +9% per trade**.
+- **There is no fixed holding period.** Reaching the target can take 3 weeks or 4–5 months, depending on the stock.
+
+### Ground rules (important)
+
+1. **Never change what the app is for.** It is a dip-buying app.
+   - Do **not** suggest turning it into a momentum or trend-following app (buying stocks that are already running up).
+   - Do **not** add signals that reward stocks for already outperforming.
+2. **Use daily candles only.** No weekly or intraday timeframes.
+3. **Signals are read together.** A good dip is one where several things line up at once:
+   - RSI is low and recovering;
+   - MACD is turning up;
+   - there is room to climb;
+   - the sector is helping.
+
+   Fibonacci matters least. Never judge or drop a part of the score just because it looks slightly weak on its own.
+4. **Don't fix one holding period.** When judging results, look at whether and how fast stocks reach +8%, not at a single fixed date.
+5. **Reply properly before acting.** When the owner explains a view, answer it first. Don't run tests or change code unless asked.
+6. **Explain in plain language.** Use examples, "out of 100" counts and rupee amounts (for example "₹10,000 per trade"). Say what every number means and where it comes from.
+7. **Any change to the score must be tested** with the same method as section 9, including a check on the later period (2025–2026), before it goes into the app.
+
+---
+
+## 2. What the app is
+
+| Item | Detail |
+|---|---|
+| Type | Web app (dashboard) |
+| Built with | Python + **Streamlit** |
+| Price data | **Yahoo Finance** (`yfinance`): daily candles, last 1 year per stock |
+| Indicators | RSI, MACD, Fibonacci levels, swing size, sector trend, all calculated in the app |
+| AI write-ups | Any OpenAI-compatible LLM API (default: Groq, model `openai/gpt-oss-120b`) |
+| Storage | SQLite file (`trading_agent.db`) locally, or **Turso** cloud database when its settings are present |
+| Login | Optional Google login. Admin emails get extra tabs. |
+| Hosting | Streamlit Community Cloud, deployed from the `main` branch on GitHub (`rkimmatkar1979/RSI-MACD-Agent`) |
+| Code changes | Made on a branch, then merged into `main` with a pull request. The website updates from `main`. |
+
+---
+
+## 3. Which stocks it scans
+
+| Group | How many | Notes |
+|---|---|---|
+| Nifty 100 | 100 | The 100 largest NSE companies |
+| Nifty Midcap 150 | 150 | The next 150 by size |
+| Gold ETF – `TATAGOLD.NS` | 1 | Always shown on the shortlist |
+| Silver ETF – `TATSILV.NS` | 1 | Always shown on the shortlist |
+| **Total** | **252** | |
+
+- The stock lists match NSE's official files as of **8 December 2026**, and have to be updated by hand when NSE changes an index.
+- Every stock is mapped to a sector (Banking, IT, Pharma and so on) in `SECTOR_MAP` in `config.py`.
+- The owner decided to stay at 250 stocks for now.
+
+---
+
+## 4. How a scan works, step by step
+
+A scan runs in one of three ways:
+- **automatically**, the first time anyone opens the app on a trading day;
+- **by hand**, with the **🔍 Run Full Scan Now** button in the sidebar;
+- **from the command line**, with `python scheduler.py`.
+
+The steps:
+
+1. **Download prices.** The last 1 year of daily candles for all 252 tickers.
+2. **Calculate indicators** for every stock (`ta_engine.analyze_ticker`): RSI(14), MACD(12, 26, 9), Fibonacci levels over 90 days, swing sizes, 10-day return, volume and more.
+3. **Sector trend.** For each sector, the average 10-day return of all its stocks in the scan.
+4. **Score every stock out of 100** (`strategy.score_setup`). See section 5.
+5. **Build the shortlist.** The top 15 scores, plus Gold and Silver. See section 6.
+6. **AI commentary.** The LLM writes a short plan (entry, stop-loss, target) for each of the top 15. It uses the technical numbers, recent news headlines and company basics (promoter holding, revenue and profit trend).
+7. **Save** the results to the database. Only the last 5 scan dates are kept.
+
+---
+
+## 5. The scoring formula (out of 100)
+
+Every stock gets points from five checks. All the numbers come from `config.py`, and the code is in `strategy.score_setup()`.
+
+| # | Check | Max points | Setting name |
+|---|---|---|---|
+| 1 | MACD turning up | **30** | `SCORE_MACD_PROXIMITY` (early sign: `SCORE_MACD_EARLY` = 15) |
+| 2 | Swing potential | **30** | `SCORE_SWING_POTENTIAL` |
+| 3 | RSI recovering | **25** | `SCORE_RSI_EXTREME` |
+| 4 | Fibonacci level | **10** | `SCORE_FIB_KEY_LEVEL` (other levels: `SCORE_FIB_OTHER_LEVEL` = 5) |
+| 5 | Sector tailwind | **5** | `SCORE_SECTOR_TREND` |
+| | **Total** | **100** | |
+
+### 5.1 MACD turning up (max 30)
+
+MACD compares a fast moving average of the price with a slow one. When the MACD line crosses **above** its signal line, a fall is usually ending.
+
+- **Crossed above in the last 10 days:**
+  > points = 30 × (1 − days since cross ÷ 10) × extension factor
+
+  So a cross today gives 30, 2 days ago gives 24, 5 days ago gives 15, and 10 days or more gives 0.
+- **Extension factor:** if the MACD line is already above zero, the stock may already be mid-rally, so points are cut.
+  > extension factor = 1 − (MACD line ÷ the stock's typical histogram size), kept between 0 and 1
+
+  If the MACD line is at or below zero, there is no cut.
+- **No cross yet, but the histogram is below zero and has risen over the last 5 sessions** (an early sign): **15 points**.
+- **Otherwise:** 0.
+
+### 5.2 Swing potential (max 30)
+
+Asks: can this stock realistically climb about 8% from here?
+
+- **Room to climb** = (90-day high − today's price) ÷ today's price.
+- **Track record** = the median size of this stock's up-moves over the last 63 sessions. An up-move counts once the price turns by at least 4% (a "zigzag" scan).
+- **Swing number** = 0.6 × room to climb + 0.4 × track record.
+- **Points** = 30 × swing number ÷ 7.5%, capped at 30. So a swing number of 7.5% or more gives the full 30.
+
+### 5.3 RSI recovering (max 25)
+
+RSI(14) runs from 0 to 100.
+
+- **Gate:** RSI must be **below 50 AND higher than yesterday**. If it's low but still falling, or 50 and above: 0.
+- **Points once through the gate:**
+  - RSI ≤ 35: 25.
+  - RSI between 35 and 50: 25 × (50 − RSI) ÷ 15. For example, RSI 40 gives 16.7 and RSI 45 gives 8.3.
+
+### 5.4 Fibonacci level (max 10)
+
+Uses the lowest low and highest high of the last **90 sessions**. The levels are 23.6%, 38.2%, 50% and 61.8% of the way down from the high (plus 0% and 100%).
+
+- Price within **1%** of the **50% or 61.8%** level: **10**.
+- Price within 1% of any other level: **5**.
+- **Only a real pullback scores.** The 90-day low must have come **before** the 90-day high, meaning the stock went up first and is now pulling back, so the level is support.
+  - If the high came first, the stock has been falling, and the level is a ceiling for any bounce. It scores **0**, and the reasons explain why.
+  - This rule was added on 8 December 2026 after testing.
+
+### 5.5 Sector tailwind (max 5)
+
+- The sector's average 10-day return must be **≥ +1.5%**, **and** the stock must already show a turn: RSI points, a MACD cross or the MACD early sign.
+- If both are true: **5**. Otherwise 0.
+
+### 5.6 Volume
+
+Volume is shown on screen but **adds no points**. Adding it was tested, and it didn't help.
+
+### 5.7 Worked example
+
+| Check | Stock data | Points |
+|---|---|---|
+| MACD | Crossed 2 days ago; MACD line below zero | 30 × 0.8 = **24** |
+| Swing | 6% below its 90-day high; usual up-move 9% → 0.6×6 + 0.4×9 = 7.2% | 30 × 7.2/7.5 = **28.8** |
+| RSI | 40 and rising | 25 × 10/15 = **16.7** |
+| Fibonacci | 0.5% from the 61.8% level; the low came before the high | **10** |
+| Sector | Sector +2% in 10 days, and the stock is turning | **5** |
+| **Total** | | **84.5** |
+
+---
+
+## 6. How the top 15 shortlist is made
+
+1. Score all 250 stocks.
+2. Remove any stock scoring **below 20** (`SHORTLIST_MIN_SCORE`).
+3. Sort from highest to lowest score.
+4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`).
+5. **Always add Gold and Silver**, whatever their score.
+6. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
+
+In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
+
+---
+
+## 7. The app's screens (tabs) and features
+
+### Sidebar
+- **🔍 Run Full Scan Now** button.
+- A date picker to view earlier scans (the last 5 are kept).
+- A **Strategy Parameters** box that shows the current settings.
+- Log in and log out, when login is turned on.
+
+### Context bar, above the tabs
+Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the Nifty 50's 5-day move (threshold 0.5%) and how many sectors are moving the same way.
+
+### 📋 Shortlist tab (main screen, everyone sees it)
+- **Shortlist table** of the top 15 plus Gold and Silver: score, RSI, MACD, Fib level, swing and sector, with plain-word reasons for each.
+- **Score breakdown chart:** how each stock's points split across the five checks.
+- **Score explanation box:** shows the formula from section 5.
+- **Sector outlook:** each sector's last week vs last month, plus an AI "sector rotation" view.
+- **Sector heatmap:** the 10-day sector trend for the shortlisted stocks.
+- **Watchlist:** pin stocks with ⭐ (saved per user).
+- **Card view** for small screens, and a **sector filter**.
+- **Compare stocks** side by side.
+- **Chart analysis:** a 3-month candle chart with volume, MACD and Fibonacci levels, plus the AI's target and stop-loss lines.
+- **Company basics:** promoter holding, revenue and profit trend.
+- **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
+- **Excel export:** shortlist, sector trends and AI text in one file.
+
+### 🎯 Custom Analysis tab (admins, or everyone when login is off)
+Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
+
+### 🤖 ML Predictions tab (experimental, admins only)
+- A separate machine-learning model that predicts each stock's chance of rising.
+- It is **not part of the score** and doesn't affect the shortlist.
+- It has a live paper-trading log to check whether its predictions come true.
+
+### 👑 Admin tab (admin emails only)
+Manage which Google accounts can use the app (default limit: 10 users).
+
+### 📊 Analytics tab
+Usage statistics. **Currently switched off.**
+
+---
+
+## 8. Current KPIs: how well the method performs
+
+These numbers are for the **current live score**, including the Fibonacci fix, picking the **top 15**. They come from past data: **185 weekly dates from December 2022 to September 2026, 2,775 trades**. Section 9 explains the test.
+
+### 8.1 Headline KPIs
+
+| KPI | Value | Meaning |
+|---|---|---|
+| **Hit rate, 3 months** | **63.3%** | 63 out of 100 picks went 8% above the buy price within 63 trading days |
+| Hit rate, 2 months | 53.4% | Reached +8% within 42 trading days |
+| Hit rate, 1 month | 35.9% | Reached +8% within 21 trading days |
+| **Typical time to +8%** | **18 trading days** (about 3½ weeks) | For the picks that got there |
+| **Fell −8% first** | **41.9%** | Dropped 8% below the buy price at some point before reaching +8%. Some still recovered later. |
+| Average worst drop while holding | −8.5% | The average lowest point before reaching +8% (or before the 3-month cut-off) |
+| **Average result per trade** | **+1.63%** after charges | About **₹163 profit per ₹10,000 trade** |
+| **Money on 100 trades of ₹10,000** | **about +₹16,300** | |
+| Average time money is in a trade | about 37 trading days (about 2 months) | |
+| Break-even hit rate | about 53% | Below this, the method loses money |
+
+### 8.2 Where the money comes from (100 trades of ₹10,000)
+
+| Out of 100 | What happened | Money |
+|---|---|---|
+| 63 | Reached +8%, sold at +7.55% after charges | about +₹47,800 |
+| 6 | Never reached +8%, ended with a small profit | small gain |
+| 8 | Ended 0–5% down | small loss |
+| 9 | Ended 5–10% down | loss |
+| 11 | Ended 10–20% down | bigger loss |
+| 3 | Ended more than 20% down (worst: −65%) | big loss |
+| **37 losers together** | about −8.6% each on average | about −₹31,600 |
+| **Total** | | **about +₹16,300** |
+
+**Key point:** an average loser loses more (about ₹860) than a winner gains (₹755). The method works only because about 63 out of 100 trades win.
+
+### 8.3 Year by year
+
+| Year | Trades | Hit rate (3 months) | Fell −8% first | Average per trade |
+|---|---|---|---|---|
+| Dec 2022 | 45 | 44% | 67% | −5.4% |
+| 2023 | 735 | 73% | 28% | +4.0% |
+| 2024 | 750 | 63% | 47% | +0.9% |
+| 2025 | 735 | 59% | 44% | +1.1% |
+| 2026 (to Sep) | 510 | 59% | 50% | +0.7% |
+
+- **2022–2024:** 67.0% hit rate, +2.2% per trade.
+- **2025–2026:** 58.8% hit rate, +0.9% per trade.
+
+2023 was a very strong market and carries a lot of the profit. In a normal year, expect about **+0.7% to +1.1% per trade**.
+
+### 8.4 Compared with no app
+
+| | App's top 15 | Random dip (any stock ≥8% below its 90-day high) | Any stock |
+|---|---|---|---|
+| Hit rate, 3 months | 63.3% | 63.9% | 63.2% |
+| Hit rate, 1 month | 35.9% | 38.3% | — |
+| Fell −8% first | **41.9%** | 45.7% | 43.4% |
+| Average per trade | **+1.63%** | +1.33% | +1.44% |
+
+**What this means in plain words:**
+- The app does **not** find more winners than picking a random dip. The hit rates are about the same.
+- Its real value is **avoiding bad dips**: its picks fall 8% below the buy price less often. That's why it makes a bit more per trade (+1.63% against +1.33%).
+
+---
+
+## 9. How the KPIs were measured
+
+The backtest was a simulation on past data.
+
+1. **Dates:** every 5th trading day from December 2022 to September 2026, 185 dates in total.
+2. **Stocks:** only the stocks that were **really** in the Nifty 100 or Midcap 150 on each date, including companies that later left the index. This avoids the bias of looking only at today's survivors. Membership history came from the open-source `marketcalls/india-index-pit-universe` dataset.
+3. **No future data:** each stock was scored using only the 1 year of prices available up to that date, with the app's real code (`analyze_ticker` and `score_setup`).
+4. **Picks:** the top 15 by score, with a minimum score of 20.
+5. **Buy:** at the **next day's opening price**.
+6. **Sell:** as soon as the price reaches **+8%**. Net profit is +7.55% after about 0.45% round-trip charges (brokerage, STT, stamp duty, exchange fees, GST and slippage).
+7. **If +8% is never reached within 63 trading days** (about 3 months), sell at the closing price on day 63. This cut-off only exists so the test ends. It is not a trading rule.
+8. **"Fell −8% first":** the day's low went 8% below the buy price on or before the day +8% was reached. A same-day tie counts as falling first.
+9. **Fair comparison of changes:**
+   - Every stock is rescored with the new formula and a fresh top 15 is taken.
+   - Changes are chosen using **2022–2024** only, then checked on **2025–2026**.
+   - Margins of error use a block bootstrap, because picks on nearby dates overlap in time.
+
+The test scripts are not part of the app; they were run separately.
+
+---
+
+## 10. What has already been tested (don't re-suggest these)
+
+All of these were tested with the method in section 9. Each result is the change in money made on 100 trades of ₹10,000, compared with the score in use at the time.
+
+| Idea | Result | Decision |
+|---|---|---|
+| Old weights (Fib 30 / RSI 20 / MACD 28 / Swing 20 / Sector 7) | Worse | Replaced by the current weights |
+| About 14 other weight mixes (no Fib, swing-heavy, equal weights and so on) | Rankings flipped depending on the period, so no reliable winner | Kept the current weights |
+| "Swing only" score with longer holding | Looked good only when the test used today's index members; lost money once past members were included | Rejected |
+| Bullish divergence (daily) | −₹2,300 | Rejected |
+| Volume behaviour: up-day vs down-day volume, volume jump, selling drying up | −₹1,100. "Selling drying up" was clearly harmful. | Rejected |
+| Divergence + volume together | About 1 more winner per 100, but −₹1,200 | Rejected |
+| Weekly-candle signals | The owner wants daily candles only | Rejected |
+| **Filters on the top 15:** skip stocks below a falling 200-day average, skip a recent −6% crash day, normal volatility only, max 3 per sector, skip near-duplicate stocks | Helped in 2022–24, then worse in 2025–26 | Rejected |
+| Higher minimum score (40, 50 or 60) | Fewer picks and less money | Rejected |
+| RSI 50–58 counts after a fresh MACD cross | Worse in both periods | Rejected |
+| RSI rising 2 days in a row; bounce-candle confirmation; dip "sweet spot" 7–16% for swing; sector measured against Nifty | Each helped in 2022–24, then worse in 2025–26. All together: −₹8,700 in 2025–26. | Rejected |
+| **Fibonacci only on real pullbacks** | +₹900 in 2022–24, +₹100 in 2025–26 | **Adopted (live)** |
+| Bollinger band re-entry, RSI(2) snap-back, stretch below the 20-day average, higher low forming | Mixed. Bollinger + higher low was +₹800 in both periods combined, but within the margin of error. | Rejected by the owner (too small to trust) |
+| Momentum / "buy the strongest stocks" | Goes against the app's purpose | Never to be added |
+
+**Overall lesson:** after about 25 tested changes, the current score is still the best. Many changes looked good on 2022–2024 and then failed on 2025–2026. Any new idea must pass the 2025–2026 check.
+
+**Not tested yet:** ranking each stock against the others each day (percentile scoring), and machine-learning ranking. ML is risky here because 4 years of overlapping trades give only about 14 independent 3-month periods.
+
+---
+
+## 11. Settings reference
+
+All of these live in `config.py`. Secrets come from `.env` locally or Streamlit secrets online.
+
+| Setting | Value | What it does |
+|---|---|---|
+| `DATA_PERIOD` / `DATA_INTERVAL` | `1y` / `1d` | 1 year of daily candles |
+| `RSI_PERIOD` | 14 | RSI length |
+| `RSI_OVERSOLD` / `RSI_OVERBOUGHT` | 35 / 65 | Full RSI points at or below 35. 65 is used only for descriptions. |
+| `MACD_FAST/SLOW/SIGNAL` | 12 / 26 / 9 | MACD settings |
+| `MACD_CROSSOVER_LOOKBACK_DAYS` | 10 | A cross counts for up to 10 days |
+| `FIB_LOOKBACK_DAYS` | 90 | Fibonacci range |
+| `FIB_LEVELS` / `FIB_KEY_LEVELS` | 23.6, 38.2, 50, 61.8 / 50, 61.8 | Levels; key levels get 10 points |
+| `FIB_PROXIMITY_PCT` | 1% | How close the price must be to a level |
+| `SWING_LOOKBACK_DAYS` | 63 | Window for the swing track record |
+| `SWING_REVERSAL_PCT` | 4% | Size of a turn that counts as a new swing |
+| `SWING_TARGET_PCT` | 7.5% | Swing number needed for full points |
+| `SWING_POSSIBILITY_WEIGHT` / `SWING_TRACK_RECORD_WEIGHT` | 0.6 / 0.4 | Swing blend |
+| `SECTOR_TREND_LOOKBACK_DAYS` / `SECTOR_TREND_THRESHOLD` | 10 / 1.5% | Sector tailwind rule |
+| `SCORE_*` | 10 / 5 / 25 / 30 / 15 / 30 / 5 | Points: Fib key / Fib other / RSI / MACD / MACD early / Swing / Sector |
+| `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
+| `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
+| `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
+| `GOLD_SILVER_TICKERS` | TATAGOLD.NS, TATSILV.NS | Always on the shortlist |
+| `SCAN_UNIVERSE` | Nifty 100 + Midcap 150 + Gold/Silver | Everything scanned |
+| `LLM_API_URL` / `LLM_MODEL` | Groq / `openai/gpt-oss-120b` | AI provider |
+| `AUTH_ENABLED`, `AUTH_MAX_USERS`, `AUTH_ADMIN_EMAILS` | from secrets | Login and access |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | from secrets | Cloud database (optional) |
+
+---
+
+## 12. Files and code map
+
+| File | What it does |
+|---|---|
+| `app.py` | The Streamlit dashboard: all tabs, login, sidebar, charts, Excel export |
+| `config.py` | Every setting: weights, thresholds, stock lists, sector map, API settings |
+| `ta_engine.py` | Downloads prices and calculates indicators (`analyze_ticker`, `calculate_rsi`, `calculate_macd`, `calculate_fibonacci_levels`, `median_up_swing_pct` and others) |
+| `strategy.py` | `score_setup` (the score), `generate_shortlist` (top 15 + Gold/Silver), `compute_market_regime` (Risk-On/Off) |
+| `ai_analyst.py` | Builds the LLM prompt and gets the entry/stop-loss/target write-ups |
+| `fundamentals.py` | Company basics from yfinance and screener.in |
+| `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
+| `scheduler.py` | Runs the full pipeline (scan → score → AI → save) and the "auto-scan once per trading day" check |
+| `ml/` | The separate, experimental ML model (not used by the score) |
+| `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |
+| `requirements.txt` | Python packages |
+| `.streamlit/` | Streamlit theme, plus secrets (secrets are never committed) |
+
+---
+
+## 13. Known limitations and small issues
+
+- **Past results don't guarantee future results.** About 4 years of data, with one very strong year (2023).
+- **How losers are handled matters a lot.** The KPIs assume a stock that doesn't reach +8% is sold after 3 months. Real results will differ if losers are cut earlier or held longer.
+- **The score doesn't find more winners than a random dip.** Its edge is fewer bad drops, so the profit per trade is thin, especially in normal years.
+- **The stock lists need manual updates** when NSE rebalances its indexes (twice a year).
+- **Price data depends on Yahoo Finance**, which sometimes drops tickers after corporate actions (for example TATAMOTORS.NS no longer returns data).
+- **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
+
+---
+
+## 14. Glossary
+
+| Term | Plain meaning |
+|---|---|
+| **Dip** | A stock that has fallen from its recent high |
+| **RSI (Relative Strength Index)** | A 0–100 gauge of recent buying vs selling. Below 50 means sellers have been stronger; 35 or below is "oversold" |
+| **MACD** | Compares a fast and a slow moving average of the price. A cross above its signal line suggests a turn up |
+| **MACD histogram** | The gap between the MACD line and its signal line. Rising means the turn is building |
+| **Fibonacci levels** | Levels between a recent low and high (23.6%, 38.2%, 50%, 61.8%) where pullbacks often pause |
+| **Swing** | One up-move or down-move in price |
+| **Sector tailwind** | The stock's whole sector is rising |
+| **Hit rate** | Out of 100 picks, how many reached +8% |
+| **Fell −8% first** | Dropped 8% below the buy price before reaching +8% |
+| **Backtest** | Testing the method on past data as if it had been used then |
+| **2022–24 / 2025–26 check** | Choose an idea on the earlier years, then confirm it on later years it never saw |
+| **Round-trip charges** | All costs of buying and selling once (about 0.45%) |
+| **Top 15 / shortlist** | The 15 highest-scoring stocks (plus Gold and Silver) shown in the app |

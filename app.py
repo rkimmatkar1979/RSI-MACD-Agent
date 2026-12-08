@@ -1422,7 +1422,10 @@ with tab_shortlist:
 
 Volume is shown for context but is **not scored** - a volume spike with no
 RSI/MACD signal behind it was letting weak setups qualify on volume alone.
-Items 1/1b are mutually exclusive (only the nearest Fib level counts). Item 5
+Items 1/1b are mutually exclusive (only the nearest Fib level counts), and
+only score when the {config.FIB_LOOKBACK_DAYS}-day low came before the high
+(a real pullback). If the high came first the stock has been falling, the
+level is overhead resistance rather than support, and it scores 0. Item 5
 is intentionally a small/secondary factor - sector trend never decides a
 setup on its own, it only adds a bit of conviction when it agrees with the
 stock's own signals.

@@ -307,6 +307,28 @@ def init_db():
                 ON ml_predictions(resolved)
             """)
 
+            # Shadow tracking (see ml/shadow_picks.py): what alternative
+            # scoring versions WOULD have picked on each scan date, next to
+            # the app's real top 15, so they can be compared on fresh data.
+            # Never purged, never shown on the Shortlist - read-only research.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS shadow_picks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scan_date TEXT NOT NULL,
+                    variant TEXT NOT NULL,
+                    rank INTEGER NOT NULL,
+                    ticker TEXT NOT NULL,
+                    score REAL,
+                    live_score REAL,
+                    close REAL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_shadow_picks_unique
+                ON shadow_picks(scan_date, variant, ticker)
+            """)
+
             # Migration: add sector_outlook to a scans table created before
             # the sector-trend panel existed.
             existing_scan_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scans)")}
@@ -1137,3 +1159,84 @@ def mark_ml_predictions_resolved(updates):
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to mark ml_predictions resolved: {e}")
         raise
+
+
+SHADOW_PICKS_COLUMNS = ["id", "scan_date", "variant", "rank", "ticker", "score", "live_score", "close", "created_at"]
+
+
+def has_shadow_picks_for(scan_date):
+    """True if shadow_picks already has rows for this scan_date (lets ml/shadow_picks.py skip a same-day re-run)."""
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT 1 FROM shadow_picks WHERE scan_date = ? LIMIT 1", (scan_date,)).fetchone()
+        return row is not None
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to check shadow_picks for {scan_date}: {e}")
+        return False
+
+
+def save_shadow_picks(rows):
+    """
+    Persists one scan date's shadow top-N lists. Each row: scan_date, variant,
+    rank, ticker, score, live_score, close, created_at. INSERT OR IGNORE
+    against (scan_date, variant, ticker), so a re-run is a safe no-op.
+    """
+    if not rows:
+        return 0
+
+    def _f(v):
+        return None if v is None or (isinstance(v, float) and v != v) else float(v)
+
+    try:
+        with get_connection() as conn:
+            for r in rows:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO shadow_picks
+                        (scan_date, variant, rank, ticker, score, live_score, close, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (r["scan_date"], r["variant"], int(r["rank"]), r["ticker"],
+                     _f(r.get("score")), _f(r.get("live_score")), _f(r.get("close")), r["created_at"]),
+                )
+        return len(rows)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to save shadow_picks: {e}")
+        raise
+
+
+def get_shadow_picks():
+    """Every shadow_picks row as a DataFrame (empty DataFrame with columns on error / none)."""
+    try:
+        with get_connection() as conn:
+            rows = conn.execute("SELECT * FROM shadow_picks").fetchall()
+        if not rows:
+            return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+        return pd.DataFrame([dict(r) for r in rows])
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch shadow_picks: {e}")
+        return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+
+
+def get_shadow_picks_near(scan_date, max_days_back=4):
+    """
+    Shadow picks recorded for the latest shadow scan_date on or before
+    `scan_date` (YYYY-MM-DD) and at most `max_days_back` calendar days
+    earlier - the shadow log is keyed by the price data's last bar date,
+    which can trail the app's scan date (e.g. a weekend scan). Empty
+    DataFrame (with columns) if none.
+    """
+    try:
+        lo = (pd.Timestamp(scan_date) - pd.Timedelta(days=max_days_back)).strftime("%Y-%m-%d")
+        with get_connection() as conn:
+            d = conn.execute(
+                "SELECT MAX(scan_date) AS d FROM shadow_picks WHERE scan_date <= ? AND scan_date >= ?",
+                (str(scan_date), lo),
+            ).fetchone()
+            if d is None or d["d"] is None:
+                return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+            rows = conn.execute("SELECT * FROM shadow_picks WHERE scan_date = ?", (d["d"],)).fetchall()
+        return pd.DataFrame([dict(r) for r in rows]) if rows else pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch shadow_picks near {scan_date}: {e}")
+        return pd.DataFrame(columns=SHADOW_PICKS_COLUMNS)

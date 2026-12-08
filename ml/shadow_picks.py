@@ -1,0 +1,288 @@
+"""
+Shadow tracking: records what alternative scoring versions WOULD have picked on
+each scan date, next to the app's real top 15, so they can be compared on fresh
+(never-backtested) data. Nothing here changes the live score or the Shortlist.
+
+Variants logged every scan (top SHORTLIST_MAX_SIZE each):
+  live        the app's real ranking (strategy.score_setup), exactly as shown
+  blend_50    50% live score + 50% ML-2 rank, among stocks in a dip
+  blend_70    70% live score + 30% ML-2 rank, among stocks in a dip
+  percentile  same five parts/weights as live, each scored by its rank vs
+              all other stocks that day instead of fixed cut-offs
+
+ML-2 is a shallow XGBoost model (ml/models/shadow_ml2_trees.json) trained on
+the Dec 2022 - Sep 2026 point-in-time backtest to predict each dip's money
+result (+8% target / 63-session cut-off). "In a dip" = close at least 5% below
+its 90-day high. Features are per-date percentile ranks within that dip pool,
+computed exactly as in the backtest.
+
+Triggered from scheduler.run_pipeline() on a background thread after each scan
+(same pattern as ml/paper_trade.py). Results:
+    python -m ml.shadow_picks            # log today's picks
+    python -m ml.shadow_picks --report   # compare outcomes so far
+"""
+
+import argparse
+import json
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+
+import config
+import db_handler
+import ta_engine
+from strategy import score_setup
+
+MODEL_PATH = os.path.join("ml", "models", "shadow_ml2_trees.json")
+META_PATH = os.path.join("ml", "models", "shadow_ml2_trees_meta.json")
+DIP_MIN_OFF_HIGH = 0.05
+TARGET_PCT, MAX_DAYS, COST = 0.08, 63, 0.0045
+VARIANTS = {
+    "live": "Live score (app today)",
+    "blend_70": "Live 70% + ML-2 30%",
+    "blend_50": "Live 50% + ML-2 50%",
+    "percentile": "Percentile scoring",
+}
+
+
+def _price_features(df):
+    """Backtest-identical daily features from a ticker's OHLCV history (latest row)."""
+    C, H, L, V = df["Close"], df["High"], df["Low"], df["Volume"].astype(float)
+    ret = C.pct_change()
+    tr = pd.concat([H - L, (H - C.shift()).abs(), (L - C.shift()).abs()], axis=1).max(axis=1)
+    atr14, atr5, atr20 = tr.rolling(14).mean(), tr.rolling(5).mean(), tr.rolling(20).mean()
+    upv = (V * (ret > 0)).rolling(20).sum()
+    dnv = (V * (ret < 0)).rolling(20).sum()
+    clv = ((C - L) / (H - L).replace(0, np.nan)).fillna(0.5)
+    h90 = H.tail(90).to_numpy()
+    rsi = ta_engine.calculate_rsi(df.copy())["RSI"]
+    return {
+        "atr_pct": (atr14 / C).iloc[-1],
+        "atr_ratio": (atr5 / atr20).iloc[-1],
+        "worst10": ret.rolling(10).min().iloc[-1],
+        "days_since_high": (len(h90) - 1 - int(np.argmax(h90))) / 90,
+        "skew20": ret.rolling(20).skew().iloc[-1],
+        "dist50_atr": ((C - C.rolling(50).mean()) / atr14).iloc[-1],
+        "updown_vol20": float(np.log((upv.iloc[-1] + 1) / (dnv.iloc[-1] + 1))),
+        "vol_today": (V / V.rolling(20).mean()).iloc[-1],
+        "clv3": clv.rolling(3).mean().iloc[-1],
+        "rsi_p1": rsi.iloc[-2],
+    }
+
+
+def _analyze(ticker):
+    a = ta_engine.analyze_ticker(ticker)
+    if a is None:
+        return None
+    df = ta_engine.fetch_data(ticker)
+    if df is None:
+        return None
+    a = dict(a)
+    a.update(_price_features(df))
+    a["scan_date"] = str(df.index[-1].date())
+    return a
+
+
+def build_snapshot(tickers=None):
+    """Analyze + score every ticker today; returns a DataFrame with live score and ML features."""
+    tickers = tickers or config.SCAN_UNIVERSE
+    with ThreadPoolExecutor(max_workers=config.SCAN_MAX_WORKERS) as ex:
+        results = [a for a in ex.map(_analyze, tickers) if a is not None]
+    if not results:
+        return pd.DataFrame()
+    sec = {}
+    for a in results:
+        sec.setdefault(a["sector"], []).append(a["return_nd"])
+    sec = {k: sum(v) / len(v) for k, v in sec.items()}
+    rows = []
+    for a in results:
+        score, _, br = score_setup(a, sec[a["sector"]])
+        rows.append({**a, "live": score, "sector10": sec[a["sector"]],
+                     "rsi_pts": br["rsi"], "macd_pts": br["macd"], "fib_pts": br["fib"],
+                     "sector_pts": br["sector"]})
+    d = pd.DataFrame(rows)
+    d = d[~d["ticker"].isin(config.GOLD_SILVER_TICKERS)].reset_index(drop=True)
+    hs = d["macd_hist_scale"].replace(0, np.nan)
+    d["rsi_chg"] = d["rsi"] - d["rsi_p1"]
+    d["macd_fresh"] = 1 - d["macd_bullish_crossover_bars_ago"].astype(float).fillna(10).clip(0, 10) / 10
+    d["macd_ext"] = (d["macd_line"] / hs).clip(-5, 5)
+    d["macd_hist_n"] = (d["macd_hist"] / hs).clip(-5, 5)
+    d["off_high"] = 1 - d["close"] / d["fib_high"]
+    d["track"] = d["median_up_swing_pct"]
+    d["fib_support"] = ((d["fib_distance_pct"] <= config.FIB_PROXIMITY_PCT) & d["fib_low_before_high"]).astype(float)
+    return d
+
+
+def _ml_rank(d):
+    """ML-2 predicted money result -> 0..100 rank within today's dip pool (NaN outside the pool)."""
+    import xgboost as xgb
+    meta = json.load(open(META_PATH))
+    feats = meta["features"]
+    pool = d[d["off_high"] >= DIP_MIN_OFF_HIGH].copy()
+    X = pd.DataFrame({f + "_rk": pool[f].rank(pct=True).fillna(0.5) for f in feats})
+    m = xgb.XGBRegressor()
+    m.load_model(MODEL_PATH)
+    pool["ml_pred"] = m.predict(X)
+    d = d.copy()
+    d["ml_rank"] = (pool["ml_pred"].rank(pct=True) * 100).reindex(d.index)
+    return d
+
+
+def _percentile_score(d):
+    rsi_ok = d["rsi_pts"] > 0
+    crossed = d["macd_bullish_crossover_bars_ago"].notna()
+    bullish = rsi_ok | crossed | (d["macd_pts"] > 0)
+    swing_num = (config.SWING_POSSIBILITY_WEIGHT * (d["fib_high"] - d["close"]).clip(lower=0) / d["close"]
+                 + config.SWING_TRACK_RECORD_WEIGHT * d["track"])
+
+    def rk(values, mask):
+        return values.where(mask).rank(pct=True).fillna(0)
+
+    return (config.SCORE_RSI_EXTREME * rk(-d["rsi"], rsi_ok)
+            + config.SCORE_MACD_PROXIMITY * rk(d["macd_pts"], d["macd_pts"] > 0)
+            + config.SCORE_SWING_POTENTIAL * swing_num.rank(pct=True)
+            + d["fib_pts"]
+            + config.SCORE_SECTOR_TREND * rk(d["sector10"], bullish))
+
+
+def pick_variants(d):
+    """Returns {variant: DataFrame of top-N rows with a 'shadow_score' column}."""
+    n = config.SHORTLIST_MAX_SIZE
+    d = _ml_rank(d)
+    pool = d[d["ml_rank"].notna()]
+    out = {"live": d.assign(shadow_score=d["live"]).nlargest(n, "shadow_score"),
+           "blend_70": pool.assign(shadow_score=0.7 * pool["live"] + 0.3 * pool["ml_rank"]).nlargest(n, "shadow_score"),
+           "blend_50": pool.assign(shadow_score=0.5 * pool["live"] + 0.5 * pool["ml_rank"]).nlargest(n, "shadow_score"),
+           "percentile": d.assign(shadow_score=_percentile_score(d)).nlargest(n, "shadow_score")}
+    return out
+
+
+def log_todays_picks(tickers=None):
+    db_handler.init_db()
+    d = build_snapshot(tickers)
+    if d.empty:
+        print("[shadow_picks] no data, nothing logged")
+        return 0
+    scan_date = d["scan_date"].max()
+    if db_handler.has_shadow_picks_for(scan_date):
+        print(f"[shadow_picks] {scan_date} already logged")
+        return 0
+    now = datetime.now().isoformat(timespec="seconds")
+    rows = []
+    for variant, t in pick_variants(d).items():
+        for rank, (_, r) in enumerate(t.iterrows(), start=1):
+            rows.append({"scan_date": scan_date, "variant": variant, "rank": rank, "ticker": r["ticker"],
+                         "score": r["shadow_score"], "live_score": r["live"], "close": r["close"],
+                         "created_at": now})
+    db_handler.save_shadow_picks(rows)
+    print(f"[shadow_picks] logged {len(rows)} picks for {scan_date}")
+    return len(rows)
+
+
+# --------------------------------------------------------------------------- report
+def _download(tickers, start):
+    import yfinance as yf
+    raw = yf.download(sorted(set(tickers)), start=start, interval="1d", progress=False,
+                      auto_adjust=True, group_by="ticker", threads=True)
+    out = {}
+    for t in set(tickers):
+        try:
+            df = raw[t] if isinstance(raw.columns, pd.MultiIndex) else raw
+            out[t] = df.dropna(how="any")
+        except KeyError:
+            continue
+    return out
+
+
+def evaluate(picks=None):
+    """
+    Outcome of every logged pick, same rules as the backtest: buy at the next
+    session's open, sold at +8% (net +7.55%), else closed at session 63 (net).
+    One scan per week (the first of each week) to match the backtest's spacing.
+    Returns (summary_df, detail_df).
+    """
+    picks = db_handler.get_shadow_picks() if picks is None else picks
+    if picks.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    picks = picks.copy()
+    picks["scan_date"] = pd.to_datetime(picks["scan_date"])
+    week = picks["scan_date"].dt.to_period("W")
+    first_per_week = picks.groupby(week)["scan_date"].transform("min")
+    picks = picks[picks["scan_date"] == first_per_week]
+    prices = _download(picks["ticker"].unique(), start=(picks["scan_date"].min() - pd.Timedelta(days=5)).date())
+    rows = []
+    for _, p in picks.iterrows():
+        df = prices.get(p["ticker"])
+        if df is None or df.empty:
+            continue
+        after = df[df.index > p["scan_date"]]
+        if after.empty:
+            rows.append({**p, "status": "waiting for entry"})
+            continue
+        entry = float(after["Open"].iloc[0])
+        win = after.iloc[:MAX_DAYS]
+        hit_idx = np.flatnonzero(win["High"].to_numpy() >= entry * (1 + TARGET_PCT))
+        stop_idx = np.flatnonzero(win["Low"].to_numpy() <= entry * (1 - TARGET_PCT))
+        hit = len(hit_idx) > 0
+        fell_first = len(stop_idx) > 0 and (not hit or stop_idx[0] <= hit_idx[0])
+        matured = hit or len(win) >= MAX_DAYS
+        if hit:
+            ret, status = TARGET_PCT - COST, "hit +8%"
+        elif len(win) >= MAX_DAYS:
+            ret, status = float(win["Close"].iloc[-1]) / entry - 1 - COST, "closed at day 63"
+        else:
+            ret, status = float(win["Close"].iloc[-1]) / entry - 1 - COST, "open"
+        rows.append({**p, "entry": entry, "hit": hit, "fell_first": fell_first, "matured": matured,
+                     "fully_known": len(win) >= MAX_DAYS or hit, "window_done": len(win) >= MAX_DAYS,
+                     "net_ret": ret, "status": status, "sessions": len(win),
+                     "days_to_hit": int(hit_idx[0]) + 1 if hit else None})
+    det = pd.DataFrame(rows)
+    if det.empty or "entry" not in det:
+        return pd.DataFrame(), det
+    det = det.dropna(subset=["entry"])
+    summ = []
+    for v, label in VARIANTS.items():
+        g = det[det["variant"] == v]
+        done = g[g["window_done"]]  # full 63 sessions passed: every outcome final, no early-winner bias
+        summ.append({
+            "Version": label,
+            "Weeks logged": g["scan_date"].nunique(),
+            "Trades": len(g),
+            "Fully finished trades": len(done),
+            "Winners /100 (finished)": round(done["hit"].mean() * 100, 1) if len(done) else None,
+            "Fell -8% first /100 (finished)": round(done["fell_first"].mean() * 100, 1) if len(done) else None,
+            "Rs on 100 trades of Rs10k (finished)": round(done["net_ret"].mean() * 1e6) if len(done) else None,
+            "Hit +8% so far /100 (all)": round(g["hit"].mean() * 100, 1),
+            "Avg result so far (all, incl. open)": f"{g['net_ret'].mean() * 100:+.2f}%",
+        })
+    return pd.DataFrame(summ), det
+
+
+def _safe_log(**kwargs):
+    try:
+        log_todays_picks(**kwargs)
+    except Exception:
+        import traceback
+        print("[shadow_picks] background run failed:")
+        traceback.print_exc()
+
+
+def run_in_background(**kwargs):
+    """Fire-and-forget on a daemon thread so scheduler.run_pipeline never blocks or fails because of this."""
+    threading.Thread(target=_safe_log, kwargs=kwargs, daemon=True).start()
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--report", action="store_true", help="Print the outcome comparison so far.")
+    ap.add_argument("--limit", type=int, default=None, help="Only the first N tickers (quick test).")
+    args = ap.parse_args()
+    if args.report:
+        s, _ = evaluate()
+        print(s.to_string(index=False) if not s.empty else "Nothing logged yet.")
+    else:
+        log_todays_picks(config.SCAN_UNIVERSE[: args.limit] if args.limit else None)

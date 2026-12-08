@@ -998,6 +998,68 @@ def _score_shortlist_ml(tickers, model_path):
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=3600, show_spinner="Checking how the shadow picks have done...")
+def _load_shadow_report():
+    """Outcome comparison of the shadow-tracked top-15 lists (ml/shadow_picks.py). Cached 1h - it downloads prices."""
+    from ml.shadow_picks import evaluate
+    try:
+        return evaluate()
+    except Exception as e:
+        print(f"[app] shadow report failed: {e}")
+        return pd.DataFrame(), pd.DataFrame()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _load_combined_picks(scan_date):
+    """Shadow-tracked lists (ml/shadow_picks.py) for this scan date - cached 5 min."""
+    return db_handler.get_shadow_picks_near(scan_date)
+
+
+def _render_combined_picks(scan_date, signals_df):
+    """
+    Read-only view of the Live 70% + ML-2 30% top 15 next to the Shortlist.
+    These picks are NOT used anywhere else - they're being tracked to see if
+    combining the live score with ML holds up on new data.
+    """
+    picks = _load_combined_picks(str(scan_date))
+    combo = picks[picks["variant"] == "blend_70"].sort_values("rank") if not picks.empty else picks
+    st.caption(
+        "Your normal top 15 (above) uses only the live score. This list is what a "
+        "**combined score** would pick: **70% your live score + 30% the ML model's "
+        "ranking** (ML only ranks stocks at least 5% below their 90-day high). "
+        "In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 "
+        "trades of ₹10,000, against about ₹1,100 for the live score, mostly by "
+        "losing less in weak markets. **It isn't proven yet:** it beat the live "
+        "score in only about half the weeks, so it's being tracked on new data."
+    )
+    if combo.empty:
+        st.info(
+            "No combined picks recorded for this scan yet. They're worked out in the "
+            "background a few seconds after each full scan, so refresh shortly."
+        )
+        return
+    shortlist_set = set(signals_df["ticker"]) if not signals_df.empty else set()
+    combo = combo.copy()
+    combo["ml_rank"] = (combo["score"] - 0.7 * combo["live_score"]) / 0.3
+    view = pd.DataFrame({
+        "#": combo["rank"].astype(int),
+        "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
+        "Combined score": combo["score"].round(1),
+        "Live score": combo["live_score"].round(1),
+        "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
+        "On your Shortlist?": ["✅ Yes" if t in shortlist_set else "🆕 Only here" for t in combo["ticker"]],
+    })
+    both = int(combo["ticker"].isin(shortlist_set).sum())
+    shortlist_stocks = [t for t in shortlist_set if t not in config.GOLD_SILVER_TICKERS]
+    dropped = sorted(t.replace(".NS", "") for t in shortlist_stocks if t not in set(combo["ticker"]))
+    st.markdown(
+        f"**{both} of {len(combo)}** combined picks are also on your Shortlist."
+        + (f" On your Shortlist but **not** here: {', '.join(dropped)}." if dropped else "")
+    )
+    st.dataframe(view, hide_index=True, use_container_width=True)
+    st.caption(f"Recorded for price data up to {combo['scan_date'].iloc[0]}. Gold/Silver aren't part of this list.")
+
+
 def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
     """Render the Fibonacci/RSI/MACD chart + breakdown for one shortlisted stock.
 
@@ -1821,6 +1883,9 @@ stock's own signals.
                         "**Sector Trend % (10D)** — sector's average return over the last 10 sessions."
                     )
     
+            with st.expander("🧪 Combined picks: live score + ML (being tested, not proven)", expanded=False):
+                _render_combined_picks(scan_date, signals_df)
+
             with st.expander("🔬 Compare Stocks (side by side)", expanded=False):
                 _compare_tickers = st.multiselect(
                     "Pick 2-4 stocks to compare",
@@ -2103,6 +2168,32 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             "Offline research only — not wired into the live Shortlist. Run "
             "`python -m ml.backfill` to (re)train and refresh these numbers."
         )
+
+        with st.expander("🧪 Shadow tracking: live score vs live + ML blends (fresh data)", expanded=False):
+            st.caption(
+                "Every full scan records four top-15 lists. Only the first one is "
+                "shown on the Shortlist; the others are recorded in the background "
+                "so they can be compared on new data. 1) Live score (the app today). "
+                "2) Live 70% + ML-2 30%. 3) Live 50% + ML-2 50%. ML-2 ranks only "
+                "stocks at least 5% below their 90-day high. 4) Percentile scoring. "
+                "Rules match the backtest: buy at the next day's open, sell at +8% "
+                "(+7.55% after charges), otherwise close after 63 trading days. One "
+                "scan per week is counted. 'Finished' trades are those whose full "
+                "63-day window has passed, so every outcome in them is final."
+            )
+            if st.button("Load shadow-tracking results", key="load_shadow_report"):
+                st.session_state["show_shadow_report"] = True
+            if st.session_state.get("show_shadow_report"):
+                _shadow_summary, _shadow_detail = _load_shadow_report()
+                if _shadow_summary.empty:
+                    st.info("Nothing recorded yet. Picks are logged after each full scan.")
+                else:
+                    st.dataframe(_shadow_summary, hide_index=True, use_container_width=True)
+                    st.caption(
+                        "Early on, 'so far' numbers favour quick winners because "
+                        "losers take up to 63 trading days to finish. Judge on the "
+                        "'finished' columns once there are a few months of them."
+                    )
 
         _diagnostics_files = sorted(
             glob.glob("ml/models/*_diagnostics.json"), key=lambda p: p, reverse=True,

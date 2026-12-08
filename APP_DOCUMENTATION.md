@@ -18,6 +18,8 @@
 8. [Current KPIs: how well the method performs](#8-current-kpis-how-well-the-method-performs)
 9. [How the KPIs were measured](#9-how-the-kpis-were-measured)
 10. [What has already been tested (don't re-suggest these)](#10-what-has-already-been-tested-dont-re-suggest-these)
+    - [10B. ML and combined-score tests](#10b-ml-and-combined-score-tests-december-2026)
+    - [10C. Current state](#10c-current-state-8-december-2026)
 11. [Settings reference](#11-settings-reference)
 12. [Files and code map](#12-files-and-code-map)
 13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
@@ -217,6 +219,7 @@ Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the
 - **Sector heatmap:** the 10-day sector trend for the shortlisted stocks.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
 - **Card view** for small screens, and a **sector filter**.
+- **🧪 Combined picks (being tested, not proven):** a box under the table showing the top 15 a combined score would pick: **70% live score + 30% ML-2 rank**. Each stock is marked **✅ Yes** if it's also on the Shortlist or **🆕 Only here** if not, and Shortlist stocks missing from the combined list are named. It is **read-only** and doesn't change the Shortlist (see section 10B).
 - **Compare stocks** side by side.
 - **Chart analysis:** a 3-month candle chart with volume, MACD and Fibonacci levels, plus the AI's target and stop-loss lines.
 - **Company basics:** promoter holding, revenue and profit trend.
@@ -230,6 +233,18 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - A separate machine-learning model that predicts each stock's chance of rising.
 - It is **not part of the score** and doesn't affect the shortlist.
 - It has a live paper-trading log to check whether its predictions come true.
+
+### 🧪 Shadow tracking (recorder; results inside the ML Predictions tab)
+- After every full scan, four top-15 lists are recorded in the background, in the database table `shadow_picks`:
+  1. **Live score**, exactly what the Shortlist shows.
+  2. **Live 70% + ML-2 30%.**
+  3. **Live 50% + ML-2 50%.**
+  4. **Percentile scoring:** the same five parts and points, but each stock is scored by its rank against the others that day.
+- **ML-2** is a small tree-based model (`ml/models/shadow_ml2_trees.json`) trained on the 2022–2026 backtest to predict each dip's money result. It only ranks stocks at least 5% below their 90-day high.
+- **Why:** these versions looked promising in backtests but weren't proven. Tracking them on new data settles it.
+- **The Shortlist is not affected.** The 70/30 list is shown read-only in the Shortlist tab's "Combined picks" box.
+- **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
+- Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
 
 ### 👑 Admin tab (admin emails only)
 Manage which Google accounts can use the app (default limit: 10 users).
@@ -347,7 +362,79 @@ All of these were tested with the method in section 9. Each result is the change
 
 **Overall lesson:** after about 25 tested changes, the current score is still the best. Many changes looked good on 2022–2024 and then failed on 2025–2026. Any new idea must pass the 2025–2026 check.
 
-**Not tested yet:** ranking each stock against the others each day (percentile scoring), and machine-learning ranking. ML is risky here because 4 years of overlapping trades give only about 14 independent 3-month periods.
+**ML and percentile scoring** have since been tested too; see section 10B.
+
+---
+
+## 10B. ML and combined-score tests (December 2026)
+
+**Setup for all ML tests:**
+- Only stocks in a dip (at least 5% below the 90-day high) are ranked.
+- No momentum inputs are used.
+- There are 18 inputs: the score's own parts, plus volatility, drop size, volume and closing strength.
+- The model is retrained every quarter, using only trades whose results were already known, with a 3-month gap before each test week.
+- Test period: **Jul 2024 – Sep 2026 (109 weekly dates)**, which the models never learned from.
+- Same trade rules as section 9.
+
+### Results: 100 trades of ₹10,000, Jul 2024 – Sep 2026
+
+| Version | Winners (out of 100) | Fell −8% first (out of 100) | Money made | vs live score |
+|---|---|---|---|---|
+| **Live score alone (the app)** | 56.5 | 48.3 | **₹1,139** | — |
+| ML-1 simple model (hit/miss), alone | 62.3 | 53.8 | −₹4,184 | −₹5,323 |
+| Live 50% + ML-1 50% | 61.8 | 52.4 | −₹651 | −₹1,790 |
+| ML-4 simple model (money result), alone | 55.2 | 46.7 | −₹807 | −₹1,946 |
+| Live 50% + ML-4 50% | 55.4 | 48.1 | ₹313 | −₹826 |
+| ML-2 tree model (money result), alone | 59.2 | 47.8 | ₹4,499 | +₹3,359 |
+| **Live 50% + ML-2 50%** | 58.5 | 48.3 | **₹4,213** | **+₹3,073** |
+| **Live 70% + ML-2 30%** | 57.3 | 48.4 | **₹3,660** | **+₹2,521** |
+| ML-3 ranker, alone | 63.7 | 50.7 | ₹159 | −₹980 |
+| Live 50% + ML-3 50% | 62.3 | 51.6 | ₹1,406 | +₹266 |
+| ML-5 market-mood model, alone | 55.7 | 47.7 | −₹1,090 | −₹2,230 |
+| Live 50% + ML-5 50% | 54.7 | 49.3 | −₹1,982 | −₹3,121 |
+
+The ML-2 versions, split in half:
+
+| | Jul 2024 – Aug 2025 | Sep 2025 – Sep 2026 | Weeks better than live | Margin of error vs live |
+|---|---|---|---|---|
+| Live score alone | ₹7,637 | −₹6,528 | — | — |
+| Live 70% + ML-2 30% | ₹7,044 | −₹334 | 53% | −₹1,900 to +₹8,000 |
+| Live 50% + ML-2 50% | ₹4,545 | ₹3,820 | 49% | −₹3,200 to +₹11,400 |
+
+Percentile scoring (rule-based) over the whole backtest:
+- Winners went from 63.3 to **65.4** out of 100, higher in both 2022–24 and 2025–26.
+- Money: ₹16,940 against ₹16,264, only **+₹677**, so it missed the ₹2,000 bar.
+
+### Key findings
+1. **Only the tree model (ML-2) helped when combined with the live score:** about +₹2,500 to +₹3,100 per 100 trades.
+2. **The gain comes from losing less in weak markets, not from more winners.** Winners rose by only 1–2 per 100. In the bad stretch (Sep 2025 – Sep 2026) the live score lost ₹6,528; 70/30 lost ₹334 and 50/50 made ₹3,820.
+3. **70/30 is the safer blend.** It kept nearly all of the live score's profit in the good stretch.
+4. **Models that chase hit rate fail** (ML-1, ML-3). They pick wild stocks (4% daily moves against 2.6%) that crash harder when they miss. This is the "volatility trap".
+5. **Not proven:** the blends beat the live score in only about half the weeks, and the margin of error includes being worse. Pass bar used: at least +₹2,000 per 100 trades **and** better in both halves. Nothing fully passed.
+6. Yahoo's history of quarterly-results dates needs the `lxml` package, so that idea is untested.
+
+### Status of the first improvement playbook's 6 ideas
+
+| # | Idea | Result | Status |
+|---|---|---|---|
+| 1 | Filters on the top 15 (downtrend skip, crash-day skip, volatility band, sector cap, de-duplication, higher minimum score) | Helped in 2022–24, then worse in 2025–26 | Rejected |
+| 2 | Rebuilt rule parts (RSI 50–58, 2-day RSI rise, bounce candle, dip sweet spot, sector vs Nifty, Fib direction) | Only the Fib direction fix held up in both periods | **Fib fix adopted**, rest rejected |
+| 3 | Percentile scoring | +2 winners per 100, only +₹677 | Being tracked live |
+| 4 | Logistic regression (ML-1) | More winners, lost money | Rejected |
+| 5 | Tree models and ranker (ML-2 / ML-3) | ML-2 best overall; ranker lost money | ML-2 being tracked live |
+| 6 | Rule + ML blend | Live + ML-2 at 70/30 and 50/50 made the most | **Being tracked live** and shown in "Combined picks" |
+
+---
+
+## 10C. Current state (8 December 2026)
+
+| Item | Status |
+|---|---|
+| Live score | Current weights (MACD 30 / Swing 30 / RSI 25 / Fib 10 / Sector 5) **with the Fib direction fix**. Top 15 + Gold/Silver. Unchanged by ML. |
+| Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
+| Combined picks box | Shortlist tab, read-only: Live 70% + ML-2 30% top 15 next to the Shortlist |
+| Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan; results in the ML tab |
+| Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile on the "finished" columns. Switch the Shortlist only if a combined version is clearly ahead. |
 
 ---
 
@@ -395,6 +482,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save) and the "auto-scan once per trading day" check |
 | `ml/` | The separate, experimental ML model (not used by the score) |
+| `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile top 15s after each scan and checks their outcomes |
+| `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
 | `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |
 | `requirements.txt` | Python packages |
 | `.streamlit/` | Streamlit theme, plus secrets (secrets are never committed) |

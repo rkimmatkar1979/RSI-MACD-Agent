@@ -1,0 +1,38 @@
+{
+  "model": "ML-2 shallow XGBoost regressor (money target)",
+  "params": {
+    "max_depth": 2,
+    "n_estimators": 300,
+    "learning_rate": 0.03,
+    "subsample": 0.7,
+    "colsample_bytree": 0.6,
+    "min_child_weight": 200,
+    "reg_lambda": 5,
+    "random_state": 0
+  },
+  "features": [
+    "rsi",
+    "rsi_chg",
+    "macd_fresh",
+    "macd_ext",
+    "macd_hist_n",
+    "off_high",
+    "track",
+    "fib_support",
+    "sector10",
+    "atr_pct",
+    "atr_ratio",
+    "worst10",
+    "days_since_high",
+    "skew20",
+    "dist50_atr",
+    "updown_vol20",
+    "vol_today",
+    "clv3"
+  ],
+  "feature_transform": "per-date percentile rank (0..1) within the dip pool, NaN -> 0.5",
+  "dip_pool": "off_high >= 0.05 (close at least 5% below 90-day high)",
+  "target": "net trade return (+7.55% if +8% within 63 sessions else day-63 net), clipped at -25%, minus date mean, in %",
+  "trained_on": "2022-12-12 .. 2026-09-02, 185 scan dates, 32789 rows",
+  "trained_with": "survivorship-free Nifty 100 + Midcap 150 point-in-time backtest (scratchpad pipeline)"
+}

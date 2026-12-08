@@ -231,6 +231,18 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - It is **not part of the score** and doesn't affect the shortlist.
 - It has a live paper-trading log to check whether its predictions come true.
 
+### 🧪 Shadow tracking (inside the ML Predictions tab)
+- After every full scan, four top-15 lists are recorded in the background, in the database table `shadow_picks`:
+  1. **Live score**, exactly what the Shortlist shows.
+  2. **Live 70% + ML-2 30%.**
+  3. **Live 50% + ML-2 50%.**
+  4. **Percentile scoring:** the same five parts and points, but each stock is scored by its rank against the others that day.
+- **ML-2** is a small tree-based model (`ml/models/shadow_ml2_trees.json`) trained on the 2022–2026 backtest to predict each dip's money result. It only ranks stocks at least 5% below their 90-day high.
+- **Why:** these versions looked promising in backtests but weren't proven. Tracking them on new data settles it.
+- **The Shortlist is not affected.**
+- **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
+- Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
+
 ### 👑 Admin tab (admin emails only)
 Manage which Google accounts can use the app (default limit: 10 users).
 

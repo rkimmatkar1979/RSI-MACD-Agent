@@ -26,6 +26,7 @@ import config
 import db_handler
 from ai_analyst import get_ai_recommendations, get_sector_outlook
 from ml.paper_trade import run_in_background as run_ml_paper_trade_in_background
+from ml.shadow_picks import run_in_background as run_shadow_picks_in_background
 from strategy import generate_shortlist
 from ta_engine import is_market_open, is_trading_day  # re-exported for callers (e.g. app.py)
 
@@ -62,6 +63,13 @@ def run_pipeline(tickers=None, progress_callback=None):
     # the full universe.
     if not shortlist.empty:
         run_ml_paper_trade_in_background(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
+
+    # Fire-and-forget shadow tracking (ml/shadow_picks.py): logs what the
+    # live score and the live+ML-2 blends / percentile version WOULD pick
+    # today, for comparison on fresh data. Full-universe scans only; never
+    # touches the shortlist above.
+    if list(tickers) == list(config.SCAN_UNIVERSE):
+        run_shadow_picks_in_background()
 
     return shortlist, ai_commentary, scan_date
 

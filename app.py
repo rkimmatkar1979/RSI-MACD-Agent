@@ -998,6 +998,17 @@ def _score_shortlist_ml(tickers, model_path):
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=3600, show_spinner="Checking how the shadow picks have done...")
+def _load_shadow_report():
+    """Outcome comparison of the shadow-tracked top-15 lists (ml/shadow_picks.py). Cached 1h - it downloads prices."""
+    from ml.shadow_picks import evaluate
+    try:
+        return evaluate()
+    except Exception as e:
+        print(f"[app] shadow report failed: {e}")
+        return pd.DataFrame(), pd.DataFrame()
+
+
 def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
     """Render the Fibonacci/RSI/MACD chart + breakdown for one shortlisted stock.
 
@@ -2103,6 +2114,32 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             "Offline research only — not wired into the live Shortlist. Run "
             "`python -m ml.backfill` to (re)train and refresh these numbers."
         )
+
+        with st.expander("🧪 Shadow tracking: live score vs live + ML blends (fresh data)", expanded=False):
+            st.caption(
+                "Every full scan records four top-15 lists. Only the first one is "
+                "shown on the Shortlist; the others are recorded in the background "
+                "so they can be compared on new data. 1) Live score (the app today). "
+                "2) Live 70% + ML-2 30%. 3) Live 50% + ML-2 50%. ML-2 ranks only "
+                "stocks at least 5% below their 90-day high. 4) Percentile scoring. "
+                "Rules match the backtest: buy at the next day's open, sell at +8% "
+                "(+7.55% after charges), otherwise close after 63 trading days. One "
+                "scan per week is counted. 'Finished' trades are those whose full "
+                "63-day window has passed, so every outcome in them is final."
+            )
+            if st.button("Load shadow-tracking results", key="load_shadow_report"):
+                st.session_state["show_shadow_report"] = True
+            if st.session_state.get("show_shadow_report"):
+                _shadow_summary, _shadow_detail = _load_shadow_report()
+                if _shadow_summary.empty:
+                    st.info("Nothing recorded yet. Picks are logged after each full scan.")
+                else:
+                    st.dataframe(_shadow_summary, hide_index=True, use_container_width=True)
+                    st.caption(
+                        "Early on, 'so far' numbers favour quick winners because "
+                        "losers take up to 63 trading days to finish. Judge on the "
+                        "'finished' columns once there are a few months of them."
+                    )
 
         _diagnostics_files = sorted(
             glob.glob("ml/models/*_diagnostics.json"), key=lambda p: p, reverse=True,

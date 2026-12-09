@@ -857,8 +857,8 @@ def _split_ai_commentary(text, tickers):
     return sections
 
 
-def _render_company_basics(basics):
-    """Render key ratios, quarterly P&L, cash flow, and shareholding from a fundamentals dict."""
+def _render_company_basics(basics, include_cashflow=True):
+    """Render key ratios, quarterly P&L, (optionally) cash flow, and shareholding from a fundamentals dict."""
     info = basics["info"]
     shareholding = basics.get("shareholding")
 
@@ -916,18 +916,18 @@ def _render_company_basics(basics):
         out = out.apply(pd.to_numeric, errors="coerce") / 1e7
         return out.round(0)
 
-    # --- Key ratios (2 rows of 4 metrics) ---
-    r1c1, r1c2, r1c3, r1c4 = st.columns(4)
-    r1c1.metric("Market Cap", _mcap("marketCap"))
-    r1c2.metric("P/E (TTM)", _v("trailingPE"))
-    r1c3.metric("P/B", _v("priceToBook"))
-    r1c4.metric("EPS (TTM)", _v("trailingEps"))
-
-    r2c1, r2c2, r2c3, r2c4 = st.columns(4)
-    r2c1.metric("ROE", _pct("returnOnEquity"))
-    r2c2.metric("D/E Ratio", _v("debtToEquity"))
-    r2c3.metric("Profit Margin", _pct("profitMargins"))
-    r2c4.metric("Dividend Yield", _pct("dividendYield"))
+    # --- Key ratios (wrapping tiles - never cut off in a narrow column) ---
+    _stat_tiles([
+        ("Market Cap", _mcap("marketCap"), None),
+        ("P/E (TTM)", _v("trailingPE"), None),
+        ("P/B", _v("priceToBook"), None),
+        ("EPS (TTM)", _v("trailingEps"), None),
+        ("ROE", _pct("returnOnEquity"), None),
+        ("D/E Ratio", _v("debtToEquity"), None),
+        ("Profit Margin", _pct("profitMargins"), None),
+        # yfinance gives dividendYield already in percent (0.07 = 0.07%), unlike the other ratios.
+        ("Dividend Yield", _v("dividendYield", "{:.2f}%"), None),
+    ])
 
     # --- Quarterly P&L (last 4 quarters) ---
     q_pl = basics["quarterly_pl"]
@@ -940,7 +940,9 @@ def _render_company_basics(basics):
 
     # --- Cash Flow: screener.in primary, yfinance fallback ---
     screener_cf = basics.get("screener_cashflow")
-    if screener_cf is not None and not screener_cf.empty:
+    if not include_cashflow:
+        pass
+    elif screener_cf is not None and not screener_cf.empty:
         st.markdown("**Annual Cash Flow — last 4 FYs** *(₹ Cr, source: screener.in)*")
         # screener.in values are already in ₹ Cr as strings; display as-is
         st.dataframe(screener_cf, use_container_width=True)
@@ -1645,29 +1647,27 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
     """
     sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
 
-    _title_col, _pin_col = st.columns([4, 1])
-    with _title_col:
-        st.markdown(
-            f"#### {sel_row['ticker']} ({sel_row['sector']}) — Live Score {sel_row['score']:.0f}/100"
-        )
-    with _pin_col:
-        _is_pinned = sel_ticker in watchlist
-        if st.button(
-            "⭐ Unpin" if _is_pinned else "☆ Pin",
-            key=f"pin_toggle_{sel_ticker}",
-            use_container_width=True,
-        ):
-            if _is_pinned:
-                db_handler.remove_from_watchlist(user_email, sel_ticker)
-                st.toast(f"Unpinned {sel_ticker}")
-            else:
-                db_handler.add_to_watchlist(user_email, sel_ticker)
-                st.toast(f"⭐ Pinned {sel_ticker}", icon="⭐")
-            # Plain rerun (not scope="fragment") - Streamlit only allows the
-            # fragment scope on a rerun triggered by the fragment's OWN
-            # interaction dispatch; pinning is occasional, so a full rerun
-            # is a fine tradeoff.
-            st.rerun()
+    # Header and Pin stacked, not side by side: in the split view's narrow
+    # panel a side column squeezed the button to one letter per line.
+    st.markdown(
+        f"#### {sel_row['ticker']} ({sel_row['sector']}) — Live Score {sel_row['score']:.0f}/100"
+    )
+    _is_pinned = sel_ticker in watchlist
+    if st.button(
+        "⭐ Unpin" if _is_pinned else "☆ Pin",
+        key=f"pin_toggle_{sel_ticker}",
+    ):
+        if _is_pinned:
+            db_handler.remove_from_watchlist(user_email, sel_ticker)
+            st.toast(f"Unpinned {sel_ticker}")
+        else:
+            db_handler.add_to_watchlist(user_email, sel_ticker)
+            st.toast(f"⭐ Pinned {sel_ticker}", icon="⭐")
+        # Plain rerun (not scope="fragment") - Streamlit only allows the
+        # fragment scope on a rerun triggered by the fragment's OWN
+        # interaction dispatch; pinning is occasional, so a full rerun
+        # is a fine tradeoff.
+        st.rerun()
 
     # ML 70/30 values for this stock (read-only; never changes the live score).
     if ml["status"] == "computing":
@@ -1709,9 +1709,27 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
         st.markdown(f"- {reason}")
 
 
-def _render_stock_detail(sel_ticker):
-    """Full-width part of the selected stock: chart, then AI write-up and company basics."""
+def _render_company_panel(sel_ticker):
+    """Company basics for the selected stock: key ratios, quarterly P&L and shareholding pattern."""
+    st.markdown(f"#### 🏢 Company Basics — {sel_ticker}")
+    with st.spinner("Loading company basics..."):
+        _basics = fundamentals.get_company_basics(sel_ticker)
+    if _basics:
+        _render_company_basics(_basics, include_cashflow=False)
+    else:
+        st.caption("Could not load fundamental data for this stock.")
+
+
+def _render_stock_detail(sel_ticker, show_basics=True):
+    """
+    Full-width part of the selected stock: company basics (unless they're
+    already shown under the table in split view), the chart, then the AI
+    write-up.
+    """
     sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
+
+    if show_basics:
+        _render_company_panel(sel_ticker)
 
     # --- Chart, full width, directly below the stock's numbers ---------------
     st.markdown(f"#### 📐 {sel_ticker} — Fibonacci Retracement Chart")
@@ -1750,13 +1768,6 @@ def _render_stock_detail(sel_ticker):
             "No AI write-up for this stock yet - only the top-ranked picks "
             "get a full Entry/Stop-Loss/Take-Profit analysis at scan time."
         )
-
-    with st.expander("📊 Company Basics (promoter holding, revenue, profit)", expanded=False):
-        _basics = fundamentals.get_company_basics(sel_row["ticker"])
-        if _basics:
-            _render_company_basics(_basics)
-        else:
-            st.caption("Could not load fundamental data for this stock.")
 
 
 with tab_shortlist:
@@ -1806,58 +1817,8 @@ with tab_shortlist:
             else:
                 prev_scores = None
     
-            def _score_delta_display(row):
-                if prev_scores is None:
-                    return "—"
-                if row["ticker"] not in prev_scores:
-                    return "🆕 New"
-                delta = int(row["score"]) - int(prev_scores[row["ticker"]])
-                if delta > 0:
-                    return f"▲ +{delta}"
-                if delta < 0:
-                    return f"▼ {delta}"
-                return "→ 0"
-    
-            # Shimmer placeholder while get_score_history resolves - a no-op
-            # visually on the (usual) cache hit, but covers the moment on a
-            # genuine cache miss (cold start, or the 5-minute TTL just
-            # expired) that used to just be a blank gap before the table
-            # appeared. Same shimmer-line CSS already used for AI commentary
-            # loading elsewhere in this file.
-            _table_placeholder = st.empty()
-            _table_placeholder.markdown(
-                """
-                <div style="padding:4px 0">
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                    <div class="shimmer-line" style="height:32px;width:100%;"></div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            score_history = db_handler.get_score_history(
-                tuple(signals_df["ticker"].tolist()), scan_date
-            )
-            _table_placeholder.empty()
-
             display_df = signals_df.copy()
-            display_df["score_delta_display"] = display_df.apply(_score_delta_display, axis=1)
-            def _fmt_score_trend(scores):
-                if not scores:
-                    return "—"
-                recent = scores[-4:]
-                parts = " → ".join(str(int(s)) for s in recent)
-                if len(recent) >= 2:
-                    if recent[-1] > recent[0]:
-                        return parts + " ▲"
-                    if recent[-1] < recent[0]:
-                        return parts + " ▼"
-                    return parts + " →"
-                return parts
-    
-            display_df["score_trend"] = display_df["ticker"].map(
-                lambda t: _fmt_score_trend(score_history.get(t, []))
-            )
+            display_df["score_display"] = display_df["score"].round(0).astype(int)
             display_df["macd_hist_display"] = display_df.apply(
                 # ▲/▼ prefix redundant with the green/red styling below (see
                 # _style_macd_diff) - readable without relying on color alone.
@@ -1875,7 +1836,7 @@ with tab_shortlist:
                 "ticker", "sector", "close", "rsi", "macd_hist_display", "nearest_fib_level",
                 "nearest_fib_price", "fib_distance_pct", "week52_high",
                 "pct_from_52w_high", "volume_ratio", "buy_sell_display",
-                "sector_trend_display", "score_delta_display", "score_trend",
+                "sector_trend_display", "score_display",
                 "signals_display",
             ]].rename(columns={
                 "ticker": "Ticker",
@@ -1891,8 +1852,7 @@ with tab_shortlist:
                 "volume_ratio": "Vol vs 20D Avg",
                 "buy_sell_display": "Buy % / Sell %",
                 "sector_trend_display": "Sector Trend % (10D)",
-                "score_delta_display": "Δ vs Prev",
-                "score_trend": "Score Trend",
+                "score_display": "Score",
                 "signals_display": "Signals",
             })
             display_df["Fib Dist %"] = (display_df["Fib Dist %"] * 100).round(2)
@@ -1902,34 +1862,37 @@ with tab_shortlist:
                 display_df[["Price", "RSI", "Fib Price", "52W High"]].round(2)
             )
     
-            # Pinned tickers float to the top regardless of score - "stable"
-            # sort so score order (already applied above) is preserved within
-            # the pinned/unpinned groups, not shuffled. No visible "Pinned"
-            # column - pin status is only shown via the ⭐/☆ button in the
-            # per-stock detail panel, so the table itself stays uncluttered.
-            watchlist = db_handler.get_watchlist(user_email)
-            display_df["_pinned"] = display_df["Ticker"].isin(watchlist)
-            display_df = display_df.sort_values(
-                by="_pinned", ascending=False, kind="stable"
-            ).drop(columns="_pinned").reset_index(drop=True)
-    
             # --- New display-only columns (no effect on scores) ---------------
-            # +8.5% Target: the GTT sell price for this stock's close.
-            # ML 70/30: where the stock sits in the 70% live + 30% ML-2
+            # Combined #: the stock's position in the 70% live + 30% ML-2
             # combined ranking (see _ml_info_for) - ⏳ while that's computing.
+            # +8.5% Target: the GTT sell price for this stock's close.
             _ml_info = {t: _ml_info_for(t, ml) for t in signals_df["ticker"]}
             _score_by_ticker = dict(zip(signals_df["ticker"], signals_df["score"]))
+            display_df.insert(0, "Combined #", display_df["Ticker"].map(lambda t: _ml_info[t]["label"]))
             display_df.insert(display_df.columns.get_loc("Price") + 1, "+8.5% Target",
                               (display_df["Price"] * GTT_TARGET_MULT).round(2))
-            display_df.insert(display_df.columns.get_loc("+8.5% Target") + 1, "ML 70/30",
-                              display_df["Ticker"].map(lambda t: _ml_info[t]["label"]))
+
+            # Row order: pinned stocks first, then by combined position
+            # (best first); stocks with no combined position (not in a dip,
+            # Gold/Silver, or ML still computing) follow in live-score order.
+            # Display order only - which stocks are on the shortlist is still
+            # decided by the live score alone. No visible "Pinned" column -
+            # pin status shows via the ⭐/☆ button in the stock panel.
+            watchlist = db_handler.get_watchlist(user_email)
+            display_df["_pinned"] = display_df["Ticker"].isin(watchlist)
+            display_df["_combined"] = display_df["Ticker"].map(
+                lambda t: _ml_info[t]["rank"] if _ml_info[t]["rank"] is not None else float("inf"))
+            display_df["_live"] = display_df["Ticker"].map(_score_by_ticker)
+            display_df = display_df.sort_values(
+                by=["_pinned", "_combined", "_live"], ascending=[False, True, False], kind="stable"
+            ).drop(columns=["_pinned", "_combined", "_live"]).reset_index(drop=True)
 
             # Compact view by default (better on mobile / narrow screens) - the
             # remaining columns are still available via the checkbox below, and
             # always shown in the per-row detail panel when a row is clicked.
             compact_columns = [
-                "Ticker", "Sector", "Price", "+8.5% Target", "ML 70/30", "RSI",
-                "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %", "Δ vs Prev", "Score Trend",
+                "Combined #", "Ticker", "Sector", "Score", "Price", "+8.5% Target", "RSI",
+                "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %",
             ]
             _filter_col1, _filter_col2 = st.columns([2, 1])
             with _filter_col1:
@@ -1981,7 +1944,7 @@ with tab_shortlist:
                             _card_pin = "⭐ " if _t in watchlist else ""
                             st.markdown(
                                 f"{_card_pin}**{_t.replace('.NS', '')}** · Score **{_score_by_ticker[_t]:.0f}**/100"
-                                f" · ML 70/30 **{_ml_info[_t]['label']}**  \n"
+                                f" · Combined **{_ml_info[_t]['label']}**  \n"
                                 f"Close ₹{crow['Price']:,.2f} → Target ₹{crow['+8.5% Target']:,.2f}"
                             )
                             if st.button("Details", key=f"card_details_{_t}", use_container_width=True):
@@ -2000,7 +1963,8 @@ with tab_shortlist:
                         })
                         .map(_style_rsi, subset=["RSI"])
                         .map(_style_macd_diff, subset=["MACD-Signal Diff (dir)"])
-                        .format({"Price": "{:.2f}", "+8.5% Target": "{:.2f}"})
+                        # Every number to 2 decimals (the Styler's default is 6, e.g. RSI 41.040000).
+                        .format({c: ("{:.0f}" if c == "Score" else "{:.2f}") for c in table_df.select_dtypes("number").columns})
                     )
                     # Selection survives reruns (incl. the ML auto-refresh):
                     # with a key, Streamlit ties the selection to the key and
@@ -2019,6 +1983,15 @@ with tab_shortlist:
                 # positional index into signals_df could silently point at the
                 # wrong stock.
                 sel_ticker = table_df.iloc[selected_rows[0]]["Ticker"]
+                # The table remembers the selected ROW POSITION. When the rows
+                # re-sort under it (ML results arriving reorder by Combined #)
+                # the same position would point at another stock - so if the
+                # user hasn't clicked anything new, stay on the stock they had.
+                _prev_sel = st.session_state.get("_shortlist_sel")
+                if (_prev_sel and _prev_sel["rows"] == list(selected_rows)
+                        and _prev_sel["ticker"] in table_df["Ticker"].values):
+                    sel_ticker = _prev_sel["ticker"]
+                st.session_state["_shortlist_sel"] = {"rows": list(selected_rows), "ticker": sel_ticker}
             elif card_view and st.session_state.get("_card_selected_ticker") in table_df["Ticker"].values:
                 sel_ticker = st.session_state["_card_selected_ticker"]
 
@@ -2029,10 +2002,18 @@ with tab_shortlist:
                 else:
                     _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist)
 
-            # Chart + AI + basics always full width (below the split, not
-            # squeezed into the right-hand panel).
+            # Split view: company basics fill the space under the table (left),
+            # next to the stock summary (right). Other layouts show them
+            # above the chart instead.
+            _basics_on_left = split_view and not card_view
+            if sel_ticker and _basics_on_left:
+                with _table_area:
+                    _render_company_panel(sel_ticker)
+
+            # Chart + AI always full width (below the split, not squeezed
+            # into the right-hand panel).
             if sel_ticker:
-                _render_stock_detail(sel_ticker)
+                _render_stock_detail(sel_ticker, show_basics=not _basics_on_left)
 
             # --- Secondary sections: below the table + selected stock ----------
             st.divider()
@@ -2057,7 +2038,7 @@ with tab_shortlist:
                             "Score": f"{r['score']:.1f}/100",
                             "Price": f"₹{r['close']:.2f}",
                             "+8.5% Target": f"₹{r['close'] * GTT_TARGET_MULT:.2f}",
-                            "ML 70/30": _ml_info[ticker]["label"],
+                            "Combined #": _ml_info[ticker]["label"],
                             "RSI": f"{r['rsi']:.1f}",
                             "MACD-Signal Diff": f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
                             "Nearest Fib": f"{r['nearest_fib_level']} ({r['fib_distance_pct'] * 100:.2f}% away)",
@@ -2090,16 +2071,16 @@ with tab_shortlist:
             with st.expander("ℹ️ Reading the table", expanded=False):
                 st.markdown(
                     f"**+8.5% Target** — today's price × 1.085, the price to set a GTT sell order at.\n\n"
-                    f"**ML 70/30** — where the stock ranks on the combined score (70% live score + 30% ML-2 "
-                    f"rank). ✅ #3 = inside the combined top {config.SHORTLIST_MAX_SIZE}; #23 = outside it; "
+                    f"**Combined #** (first column, and the order of the rows) — where the stock ranks on the "
+                    f"combined score (70% live score + 30% ML-2 rank). ✅ #3 = inside the combined top "
+                    f"{config.SHORTLIST_MAX_SIZE}; #23 = outside it; "
                     "'— no dip' = not at least 5% below its 90-day high, so ML-2 doesn't rank it; "
-                    "⏳ = still being worked out after the scan (fills in by itself). Shown for information "
-                    "only — it doesn't change the live score or the shortlist.\n\n"
+                    "⏳ = still being worked out after the scan (fills in by itself). Pinned stocks stay at "
+                    "the top; stocks with no combined position come last, by live score. This only changes "
+                    "the order — which stocks are on the shortlist is still decided by the live score.\n\n"
+                    "**Score** — today's live score out of 100.\n\n"
                     f"**RSI** — 🟩 green when oversold (≤ {config.RSI_OVERSOLD}, possible bullish reversal), "
                     f"🟥 red when overbought (≥ {config.RSI_OVERBOUGHT}, possible bearish reversal).\n\n"
-                    f"**Δ vs Prev** — score change vs the previous retained scan"
-                    f"{f' ({prev_scan_date})' if prev_scan_date else ''}; 🆕 = new to the shortlist. "
-                    f"**Score Trend** — scores across the last {config.SCAN_HISTORY_RETENTION_DAYS} retained scans (oldest → newest), with ▲/▼/→ showing the overall direction.\n\n"
                     "**MACD-Signal Diff (dir)** — positive = MACD above Signal line (bullish), negative = below (bearish). "
                     "**(up)**/**(down)** shows whether the histogram rose or fell vs the prior session.\n\n"
                     "**Fib Dist %** — how close price is to its nearest Fibonacci retracement level.\n\n"

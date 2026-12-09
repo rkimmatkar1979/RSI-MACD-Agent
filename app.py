@@ -1613,12 +1613,35 @@ GTT_TARGET_MULT = 1.085   # +8.5% GTT sell target shown on the Shortlist (displa
 REVIEW_AFTER_DAYS = 90    # ~63 trading sessions, in calendar days
 
 
+def _stat_tiles(tiles):
+    """
+    Label/value tiles in a wrapping grid: each tile is at least ~150px wide
+    and the grid wraps to more rows on a narrow panel or phone, so values
+    are never cut off with "…" (st.metric truncates in narrow columns).
+    tiles: list of (label, value, note-or-None).
+    """
+    cells = []
+    for label, value, note in tiles:
+        note_html = (f'<div style="font-size:0.8rem;opacity:0.75">{html.escape(note)}</div>' if note else "")
+        cells.append(
+            '<div style="padding:6px 8px;border:1px solid rgba(128,128,128,0.25);border-radius:8px">'
+            f'<div style="font-size:0.8rem;opacity:0.7">{html.escape(label)}</div>'
+            f'<div style="font-size:1.35rem;font-weight:600;line-height:1.3;overflow-wrap:anywhere">{html.escape(value)}</div>'
+            f"{note_html}</div>"
+        )
+    st.markdown(
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));'
+        f'gap:8px;margin:4px 0 12px 0">{"".join(cells)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
     """
-    Selected-stock panel on the Shortlist: header + pin, the stock's ML 70/30
-    numbers, a quick execution strip (close / GTT target / review date), the
-    five detail metrics, the score reasons, then the chart directly below,
-    followed by the AI write-up and company basics.
+    Selected-stock summary on the Shortlist: header + pin, the stock's ML
+    70/30 numbers, a quick execution strip (close / GTT target / review
+    date), the five detail metrics and the score reasons. The chart and the
+    rest are drawn by _render_stock_detail, full width.
     """
     sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
 
@@ -1669,38 +1692,29 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
         _review = (pd.Timestamp(scan_date) + pd.Timedelta(days=REVIEW_AFTER_DAYS)).strftime("%d %b %Y")
     except (ValueError, TypeError):
         _review = "—"
-    q1, q2, q3 = st.columns(3)
-    q1.metric("Last Close", f"₹{_close:,.2f}")
-    q2.metric("GTT Sell Target (+8.5%)", f"₹{_close * GTT_TARGET_MULT:,.2f}")
-    q3.metric("63-Day Review Date", _review,
-              help=f"Scan date + {REVIEW_AFTER_DAYS} calendar days (about 63 trading sessions).")
-
-    d1, d2, d3, d4, d5 = st.columns(5)
-    with d1:
-        st.metric(
-            "Nearest Fib",
-            f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}",
-        )
-    with d2:
-        st.metric(
-            "52W High", f"₹{sel_row['week52_high']:.2f}",
-            delta=f"-{sel_row['pct_from_52w_high'] * 100:.1f}%",
-        )
-    with d3:
-        st.metric("Vol vs 20D Avg", f"{sel_row['volume_ratio']:.2f}x")
-    with d4:
-        st.metric("Buy % / Sell %", f"{sel_row['buy_pct']:.0f}% / {sel_row['sell_pct']:.0f}%")
-    with d5:
-        st.metric(
-            f"Sector Trend ({config.SECTOR_TREND_LOOKBACK_DAYS}D)",
-            f"{sel_row['sector_trend_pct'] * 100:+.2f}%",
-        )
+    _stat_tiles([
+        ("Last Close", f"₹{_close:,.2f}", None),
+        ("GTT Sell Target (+8.5%)", f"₹{_close * GTT_TARGET_MULT:,.2f}", None),
+        ("63-Day Review Date", _review, f"scan date + {REVIEW_AFTER_DAYS} days"),
+    ])
+    _stat_tiles([
+        ("Nearest Fib", f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}", None),
+        ("52W High", f"₹{sel_row['week52_high']:,.2f}", f"{sel_row['pct_from_52w_high'] * 100:.1f}% below"),
+        ("Vol vs 20D Avg", f"{sel_row['volume_ratio']:.2f}x", None),
+        ("Buy % / Sell %", f"{sel_row['buy_pct']:.0f}% / {sel_row['sell_pct']:.0f}%", None),
+        (f"Sector Trend ({config.SECTOR_TREND_LOOKBACK_DAYS}D)", f"{sel_row['sector_trend_pct'] * 100:+.2f}%", None),
+    ])
 
     for reason in sel_row["reasons"]:
         st.markdown(f"- {reason}")
 
-    # --- Chart directly below the stock's numbers ----------------------------
-    st.markdown("#### 📐 Fibonacci Retracement Chart")
+
+def _render_stock_detail(sel_ticker):
+    """Full-width part of the selected stock: chart, then AI write-up and company basics."""
+    sel_row = signals_df[signals_df["ticker"] == sel_ticker].iloc[0]
+
+    # --- Chart, full width, directly below the stock's numbers ---------------
+    st.markdown(f"#### 📐 {sel_ticker} — Fibonacci Retracement Chart")
     _render_chart_analysis(sel_row)
 
     # --- AI analysis for the selected stock ----------------------------------
@@ -2014,6 +2028,11 @@ with tab_shortlist:
                         st.caption("Tap **Details** on a card to see that stock here.")
                 else:
                     _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist)
+
+            # Chart + AI + basics always full width (below the split, not
+            # squeezed into the right-hand panel).
+            if sel_ticker:
+                _render_stock_detail(sel_ticker)
 
             # --- Secondary sections: below the table + selected stock ----------
             st.divider()

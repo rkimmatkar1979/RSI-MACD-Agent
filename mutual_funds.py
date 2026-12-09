@@ -4,15 +4,23 @@ money" calculator for the Mutual Funds tab. Kept free of Streamlit so it can
 be tested on its own - app.py adds the caching.
 
 Data sources (free, no key):
+  - Fund list:     amfiindia.com NAVAll.txt - every scheme, grouped by SEBI
+                   category; we keep the direct-plan growth options
   - NAV history:   api.mfapi.in/mf/<AMFI scheme code>  (official AMFI NAVs)
-  - Expense ratio: mf.captnemo.in/kuvera/<ISIN>        (mirror of Kuvera's data)
-  - Exit load:     hand-maintained in config.MUTUAL_FUNDS (no free API has it)
+  - Expense ratio and fund size: mf.captnemo.in/kuvera/<ISIN> (Kuvera's data)
+  - Exit load:     hand-checked for the funds in config.MUTUAL_FUNDS; other
+                   funds get their category's typical load (config.MF_TYPICAL_EXIT_LOAD)
+                   and are marked as such - no free API has exit loads
 
 Returns are worked out from the NAVs. NAVs are already net of the expense
 ratio, so past returns already include its cost - the calculator does NOT
 subtract the expense ratio a second time.
 """
 
+import re
+import threading
+import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
@@ -20,9 +28,176 @@ import requests
 
 import config
 
+UNIVERSE_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
 NAV_URL = "https://api.mfapi.in/mf/{code}"
 DETAILS_URL = "https://mf.captnemo.in/kuvera/{isin}"
 TIMEOUT = 30
+WORKERS = 16
+
+# Our category -> AMFI category names (the part after "Equity Scheme - " etc.;
+# AMFI spells some two ways). Shown in this order.
+CATEGORY_RULES = {
+    "Large Cap": {"large cap fund"},
+    "Large & Mid Cap": {"large & mid cap fund"},
+    "Flexi Cap": {"flexi cap fund"},
+    "Multi Cap": {"multi cap fund"},
+    "Mid Cap": {"mid cap fund"},
+    "Small Cap": {"small cap fund"},
+    "Focused": {"focused fund"},
+    "Value / Contra": {"value fund", "contra fund"},
+    "ELSS (Tax Saver)": {"elss", "elss- tax saver fund"},
+    "Index (Nifty 50)": {"index funds", "equity funds"},
+    "Aggressive Hybrid": {"aggressive hybrid fund"},
+    "Balanced Advantage": {"dynamic asset allocation or balanced advantage",
+                           "balanced advantage fund/ dynamic asset allocation"},
+    "Liquid": {"liquid fund"},
+}
+_NIFTY50 = re.compile(r"nifty\s*50(?!\d)", re.I)
+_NOT_PLAIN_NIFTY50 = re.compile(r"equal|value|next|momentum|quality|alpha|low vol|shariah|arbitrage|\d{3}", re.I)
+LOCK_IN_YEARS = {"ELSS (Tax Saver)": 3}
+
+# Small in-process cache shared by both tabs (and safe across threads).
+_memo, _memo_locks = {}, defaultdict(threading.Lock)
+
+
+def _cached(key, ttl, fn):
+    with _memo_locks[key]:
+        hit = _memo.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        value = fn()
+        _memo[key] = (time.time(), value)
+        return value
+
+
+def categories():
+    """Category names in display order (Liquid last)."""
+    return list(CATEGORY_RULES)
+
+
+_ACRONYMS = {"SBI", "HDFC", "ICICI", "UTI", "DSP", "LIC", "HSBC", "ITI", "PGIM", "IDBI", "BNP", "MF", "JM",
+             "WOC", "NJ", "IDFC", "AMC", "ELSS", "ESG", "PSU", "CASE", "NSE", "BSE"}
+_SPECIAL_WORDS = {"TRUSTMF": "TrustMF", "WHITEOAK": "WhiteOak"}
+
+
+def _tidy_name(name):
+    """AMFI writes some names in capitals ("BANDHAN LARGE CAP FUND") - title-case those, keeping acronyms."""
+    name = name.strip(" -")
+    if not name.isupper():
+        return name
+    return " ".join(_SPECIAL_WORDS.get(w, w if w in _ACRONYMS else w.capitalize()) for w in name.split())
+
+
+# The two free data sites slow down or time out when hit with too many
+# requests at once - cap it for the whole app.
+_http_slots = threading.BoundedSemaphore(12)
+
+
+def _get(url, **kw):
+    with _http_slots:
+        r = requests.get(url, timeout=kw.pop("timeout", TIMEOUT), **kw)
+    r.raise_for_status()
+    return r
+
+
+_warm_started = threading.Event()
+
+
+def warm_up():
+    """Start loading every category in the background (once per app process), so the tabs open instantly later."""
+    if _warm_started.is_set():
+        return
+    _warm_started.set()
+
+    def run():
+        for cat in categories():
+            try:
+                load_category(cat)
+            except Exception as e:
+                print(f"[mutual_funds] background load of {cat} failed: {e}")
+    threading.Thread(target=run, name="mf-warm-up", daemon=True).start()
+
+
+def is_loaded(category):
+    """True if this category's data is already in the cache (opening it won't wait)."""
+    hit = _memo.get(("category", category))
+    return bool(hit) and time.time() - hit[0] < config.MF_NAV_CACHE_TTL
+
+
+def _with_exit_load(fund, category):
+    """Adds exit_load / exit_load_known / lock_in_years from the hand-checked list, else the category's typical load."""
+    checked = {f["code"]: f for f in config.MUTUAL_FUNDS.get(category, [])}
+    if fund["code"] in checked:
+        f = checked[fund["code"]]
+        return {**fund, "exit_load": f["exit_load"], "exit_load_known": True,
+                "lock_in_years": f.get("lock_in_years") or LOCK_IN_YEARS.get(category)}
+    typical = config.MF_TYPICAL_EXIT_LOAD.get(category, config.MF_TYPICAL_EXIT_LOAD["_default"])
+    return {**fund, "exit_load": [] if category in LOCK_IN_YEARS else typical,
+            "exit_load_known": category == config.LIQUID_CATEGORY or category in LOCK_IN_YEARS,
+            "lock_in_years": LOCK_IN_YEARS.get(category)}
+
+
+def _parse_universe(text):
+    out = defaultdict(dict)
+    amfi_cat = None
+    newest = None
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith(("Open Ended", "Close Ended", "Interval")):
+            # Open-ended schemes only (closed-ended ones can't be bought or sold freely).
+            # Open-ended schemes only (closed-ended ones can't be bought or sold freely).
+            amfi_cat = None
+            if line.startswith("Open Ended") and "(" in line:
+                amfi_cat = line[line.find("(") + 1:line.rfind(")")]
+            continue
+        p = line.split(";")
+        if len(p) < 8 or not p[0].isdigit() or amfi_cat is None:
+            continue
+        plan, option = p[4].lower(), p[5].lower()
+        if "direct" not in plan or "growth" not in option:
+            continue
+        try:
+            nav_date = pd.to_datetime(p[7], format="%d-%b-%Y")
+        except ValueError:
+            continue
+        rows.append((amfi_cat, int(p[0]), p[1], _tidy_name(p[3]), nav_date))
+        newest = nav_date if newest is None or nav_date > newest else newest
+    for amfi_cat, code, isin, name, nav_date in rows:
+        if newest is not None and (newest - nav_date).days > 10:
+            continue  # wound up / merged schemes stop getting NAVs
+        left, _, right = amfi_cat.partition(" - ")
+        right = right.strip().lower()
+        for cat, names in CATEGORY_RULES.items():
+            if right not in names:
+                continue
+            if cat == "Index (Nifty 50)":
+                if "index" not in amfi_cat.lower() or not _NIFTY50.search(name) or _NOT_PLAIN_NIFTY50.search(name):
+                    continue
+            out[cat][code] = {"code": code, "isin": isin if isin.startswith("INF") else None, "name": name}
+    return {cat: [_with_exit_load(f, cat) for f in funds.values()] for cat, funds in out.items()}
+
+
+def load_universe():
+    """
+    {category: [fund dicts]} for every direct-plan growth fund in our
+    categories, from AMFI's daily scheme list. Falls back to the hand-checked
+    config.MUTUAL_FUNDS list if AMFI can't be reached.
+    """
+    def fetch():
+        try:
+            r = _get(UNIVERSE_URL, timeout=60)
+            uni = _parse_universe(r.text)
+            if sum(len(v) for v in uni.values()) >= 100:
+                return uni
+            print("[mutual_funds] AMFI list looked incomplete - using the built-in list")
+        except Exception as e:
+            print(f"[mutual_funds] AMFI fund list unavailable ({e}) - using the built-in list")
+        return {cat: [_with_exit_load({"code": f["code"], "isin": None, "name": f["name"]}, cat) for f in funds]
+                for cat, funds in config.MUTUAL_FUNDS.items()}
+    return _cached("universe", config.MF_UNIVERSE_CACHE_TTL, fetch)
 
 # Return windows shown in the comparison table: (label, days, annualise?)
 EQUITY_WINDOWS = [("1M", 30, False), ("6M", 182, False), ("1Y", 365, False),
@@ -32,10 +207,13 @@ LIQUID_WINDOWS = [("7D (yearly)", 7, "simple"), ("1M (yearly)", 30, "simple"),
 
 
 # --------------------------------------------------------------------------- data
+NAV_HISTORY_DAYS = 5 * 365 + 20  # enough for the 5-year return; much smaller download than the full history
+
+
 def load_nav(code):
-    """(meta dict, NAV Series indexed by date, oldest first). Raises on failure."""
-    r = requests.get(NAV_URL.format(code=code), timeout=TIMEOUT)
-    r.raise_for_status()
+    """(meta dict, NAV Series indexed by date, oldest first) for the last ~5 years. Raises on failure."""
+    start = (pd.Timestamp.today() - pd.Timedelta(days=NAV_HISTORY_DAYS)).strftime("%Y-%m-%d")
+    r = _get(NAV_URL.format(code=code), params={"startDate": start})
     js = r.json()
     df = pd.DataFrame(js["data"])
     nav = pd.Series(pd.to_numeric(df["nav"], errors="coerce").to_numpy(),
@@ -45,17 +223,25 @@ def load_nav(code):
 
 
 def load_details(isin):
-    """{expense_ratio (float % or None), expense_ratio_date, start_date} - empty dict on failure."""
+    """{expense_ratio, expense_ratio_date, start_date, aum_cr} - empty dict on failure. Cached a day."""
     if not isin:
         return {}
+    det = _cached(("details", isin), config.MF_DETAILS_CACHE_TTL, lambda: _load_details(isin))
+    if not det:
+        _memo.pop(("details", isin), None)  # don't keep a failed lookup for a whole day
+    return det
+
+
+def _load_details(isin):
     try:
-        r = requests.get(DETAILS_URL.format(isin=isin), timeout=TIMEOUT)
-        r.raise_for_status()
-        x = r.json()[0]
+        x = _get(DETAILS_URL.format(isin=isin)).json()[0]
         er = x.get("expense_ratio")
+        aum = x.get("aum")
         return {"expense_ratio": float(er) if er not in (None, "") else None,
                 "expense_ratio_date": x.get("expense_ratio_date"),
-                "start_date": x.get("start_date")}
+                "start_date": x.get("start_date"),
+                # Kuvera's aum is in units of ₹10 lakh -> /10 gives ₹ crore.
+                "aum_cr": float(aum) / 10 if aum not in (None, "") else None}
     except Exception as e:
         print(f"[mutual_funds] details unavailable for {isin}: {e}")
         return {}
@@ -100,51 +286,79 @@ def exit_load_pct(tiers, holding_days):
 
 
 def exit_load_text(fund):
-    """Plain description of a fund's exit load / lock-in."""
+    """Plain description of a fund's exit load / lock-in ("~ ... (typical)" when not hand-checked)."""
     if fund.get("lock_in_years"):
         return f"No exit load · {fund['lock_in_years']}-year lock-in"
     tiers = fund.get("exit_load") or []
-    if not tiers:
-        return "Nil"
     if tiers == config.LIQUID_FUND_EXIT_LOAD:
         return "Tiny, first 6 days only (0.007% → 0.0045%)"
-    parts, prev = [], 0
-    for max_days, pct in tiers:
-        span = f"{max_days} days" if max_days < 365 or max_days % 365 else f"{max_days // 365} year" + ("s" if max_days >= 730 else "")
-        parts.append(f"{pct:g}% if sold within {span}" if prev == 0 else f"{pct:g}% within {span}")
-        prev = max_days
-    return "; ".join(parts) + "; nil after"
+    if not tiers:
+        text = "Nil"
+    else:
+        parts, prev = [], 0
+        for max_days, pct in tiers:
+            span = f"{max_days} days" if max_days < 365 or max_days % 365 else f"{max_days // 365} year" + ("s" if max_days >= 730 else "")
+            parts.append(f"{pct:g}% if sold within {span}" if prev == 0 else f"{pct:g}% within {span}")
+            prev = max_days
+        text = "; ".join(parts) + "; nil after"
+    return text if fund.get("exit_load_known", True) else f"~{text} (typical)"
 
 
 def load_category(category):
     """
-    DataFrame, one row per fund in the category: name, code, NAV date and
-    value, the window returns, expense ratio, exit load text, plus the raw
-    NAV series (column "_nav") for the calculator.
+    DataFrame, one row per fund in the category, biggest funds first: name,
+    code, fund size, NAV date and value, the window returns, expense ratio,
+    exit load text, plus the raw NAV series (column "_nav") for the
+    calculator. Cached in-process for config.MF_NAV_CACHE_TTL.
     """
-    funds = config.MUTUAL_FUNDS[category]
+    return _cached(("category", category), config.MF_NAV_CACHE_TTL, lambda: _load_category(category))
+
+
+def _load_category(category):
+    funds = load_universe().get(category, [])
     windows = LIQUID_WINDOWS if category == config.LIQUID_CATEGORY else EQUITY_WINDOWS
 
-    def one(f):
-        row = {"Fund": f["name"], "_code": f["code"], "_fund": f}
+    def nav_of(f):
         try:
-            meta, nav = load_nav(f["code"])
+            return load_nav(f["code"])
         except Exception as e:
             print(f"[mutual_funds] NAV unavailable for {f['name']}: {e}")
+            return None
+
+    # Prices and fund details are fetched side by side (the ISIN comes from AMFI's list).
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        navs = ex.map(nav_of, funds)
+        dets = ex.map(lambda f: load_details(f.get("isin")) if f.get("isin") else None, funds)
+        fetched = list(zip(navs, dets))
+
+    def one(f, got):
+        (nav_res, det) = got
+        row = {"Fund": f["name"], "_code": f["code"], "_fund": f, "Exit load": exit_load_text(f)}
+        if nav_res is None:
             return {**row, "_nav": pd.Series(dtype=float), "NAV date": None}
+        meta, nav = nav_res
         row.update({"_nav": nav, "NAV date": nav.index[-1].strftime("%d %b %Y") if len(nav) else None,
                     "NAV": float(nav.iloc[-1]) if len(nav) else None})
         for label, days, ann in windows:
             row[label] = period_return(nav, days, ann)
-        det = load_details(meta.get("isin_growth"))
+        if det is None:  # built-in fallback list has no ISIN - use the one from the NAV data
+            det = load_details(meta.get("isin_growth"))
+        row["Size ₹ Cr"] = det.get("aum_cr")
         row["Expense ratio %"] = det.get("expense_ratio")
         row["_er_date"] = det.get("expense_ratio_date")
-        row["Exit load"] = exit_load_text(f)
         return row
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        rows = list(ex.map(one, funds))
-    return pd.DataFrame(rows)
+    rows = [one(f, got) for f, got in zip(funds, fetched)]
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    if "Size ₹ Cr" not in df:
+        df["Size ₹ Cr"] = None
+    df["Size ₹ Cr"] = pd.to_numeric(df["Size ₹ Cr"], errors="coerce")
+    # Funds with no price history at all (failed download) go last.
+    df["_has_nav"] = df["_nav"].map(len) > 0
+    df = df.sort_values(["_has_nav", "Size ₹ Cr"], ascending=[False, False], na_position="last")
+    return df.drop(columns="_has_nav").reset_index(drop=True)
 
 
 # --------------------------------------------------------------------- calculator
@@ -190,6 +404,10 @@ def calculate(category_df, category, amount, holding_days, sip=False, months=Non
         lock_days = (fund.get("lock_in_years") or 0) * 365
         if rate is None:
             out.append({**base, "Status": "Not enough history"})
+            continue
+        if not is_liquid and basis == "1Y":
+            # One good year says little about an equity fund - don't project from it.
+            out.append({**base, "Status": "Too new to project (under 3 years old)"})
             continue
         if lock_days and holding_days < lock_days:
             out.append({**base, "Status": f"Locked for {fund['lock_in_years']} years"})

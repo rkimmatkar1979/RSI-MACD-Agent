@@ -2435,19 +2435,27 @@ stock's own signals.
 # Separate from the stock screen - nothing here touches the stock scoring.
 # Data and maths live in mutual_funds.py; only loaded while this tab is open.
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=config.MF_NAV_CACHE_TTL, show_spinner="Loading fund data...")
 def _mf_category(category):
+    """One category's fund data. mutual_funds caches it in-process (prices 6 h, details 24 h)."""
     import mutual_funds
-    return mutual_funds.load_category(category)
+    if mutual_funds.is_loaded(category):
+        return mutual_funds.load_category(category)
+    n = len(mutual_funds.load_universe().get(category, []))
+    with st.spinner(f"Loading {n} {category} funds - takes about 20 seconds the first time, "
+                    "then it's instant for the next few hours..."):
+        return mutual_funds.load_category(category)
 
 
-def _mf_best_style(df, higher_better, lower_better):
-    """Green-highlights the best value in each listed column."""
+def _mf_best_style(df, higher_better, lower_better, best_from=None):
+    """Green-highlights the best value in each listed column (best judged on best_from, default df)."""
+    ref = df if best_from is None else best_from
+
     def col_style(col, best_is_max):
         vals = pd.to_numeric(col, errors="coerce")
-        if vals.notna().sum() < 2:
+        all_vals = pd.to_numeric(ref[col.name], errors="coerce")
+        if all_vals.notna().sum() < 2:
             return [""] * len(col)
-        best = vals.max() if best_is_max else vals.min()
+        best = all_vals.max() if best_is_max else all_vals.min()
         return ["background-color: rgba(46,160,67,0.22); font-weight: 600" if v == best else "" for v in vals]
 
     sty = df.style
@@ -2464,11 +2472,14 @@ if active_tab == TAB_MF:
     with tab_mf:
         import mutual_funds
 
+        mutual_funds.warm_up()  # load the other categories in the background
         st.subheader("💰 Mutual Funds & Liquid Funds")
         st.caption(
-            "Direct plan, growth option. Returns are worked out from the official daily NAVs "
-            "(AMFI, via mfapi.in), expense ratios come from Kuvera's data, and exit loads are "
-            f"entered by hand (last checked {config.MF_EXIT_LOADS_CHECKED}). Separate from the stock "
+            "Every direct-plan, growth-option fund in each category, from AMFI's official daily list, "
+            "biggest funds first. Returns are worked out from the daily NAVs (via mfapi.in); expense "
+            "ratios and fund size come from Kuvera's data. Exit loads were checked by hand for the most "
+            f"popular funds ({config.MF_EXIT_LOADS_CHECKED}); others show the category's usual load, marked "
+            "\"~ … (typical)\" - check the fund's page before relying on it. Separate from the stock "
             "screen - nothing here changes the Shortlist."
         )
 
@@ -2485,21 +2496,30 @@ if active_tab == TAB_MF:
                 "first 6 days only."
             )
         else:
-            _equity_cats = [c for c in config.MUTUAL_FUNDS if c != config.LIQUID_CATEGORY]
-            _mf_cat = st.selectbox("Category", _equity_cats, key="mf_category")
+            _uni = mutual_funds.load_universe()
+            _equity_cats = [c for c in mutual_funds.categories() if c != config.LIQUID_CATEGORY]
+            _mf_cat = st.selectbox("Category", _equity_cats, key="mf_category",
+                                   format_func=lambda c: f"{c} ({len(_uni.get(c, []))} funds)")
 
         _mf_df = _mf_category(_mf_cat)
         _windows = mutual_funds.LIQUID_WINDOWS if _is_liquid else mutual_funds.EQUITY_WINDOWS
         _ret_cols = [w[0] for w in _windows]
 
         # --- Comparison table --------------------------------------------------
-        st.markdown(f"#### {_mf_cat}: side-by-side")
-        _view = _mf_df[["Fund"] + _ret_cols + ["Expense ratio %", "Exit load", "NAV date"]].copy()
+        st.markdown(f"#### {_mf_cat}: side-by-side ({len(_mf_df)} funds)")
+        _view = _mf_df[["Fund", "Size ₹ Cr"] + _ret_cols + ["Expense ratio %", "Exit load", "NAV date"]].copy()
         _view = _view.rename(columns={c: f"{c} %" for c in _ret_cols})
         _pct_cols = [f"{c} %" for c in _ret_cols]
-        _styled = _mf_best_style(_view, higher_better=_pct_cols, lower_better=["Expense ratio %"]).format(
-            {c: "{:.2f}" for c in _pct_cols + ["Expense ratio %"]}, na_rep="—")
-        st.dataframe(_styled, hide_index=True, use_container_width=True)
+        _find = st.text_input("🔍 Find a fund", key=f"mf_find_{_mf_cat}", placeholder="e.g. Parag Parikh",
+                              label_visibility="collapsed")
+        # Best-in-column is judged on the whole category; the search only narrows the rows shown.
+        _shown = _view[_view["Fund"].str.contains(_find, case=False, regex=False)] if _find else _view
+        _styled = _mf_best_style(_shown, higher_better=_pct_cols, lower_better=["Expense ratio %"], best_from=_view)
+        _styled = _styled.format({**{c: "{:.2f}" for c in _pct_cols + ["Expense ratio %"]}, "Size ₹ Cr": "{:,.0f}"},
+                                 na_rep="—")
+        st.dataframe(_styled, hide_index=True, use_container_width=True,
+                     height=min(38 + 35 * max(len(_shown), 1), 460))
+        st.caption("Size = money the fund manages (₹ crore) - a rough guide to how widely held it is.")
         _long_col = "1Y %" if _is_liquid else ("5Y CAGR %" if _view["5Y CAGR %"].notna().any() else "3Y CAGR %")
         _top = _view.dropna(subset=[_long_col]).sort_values(_long_col, ascending=False).head(1)
         if not _top.empty:
@@ -2596,13 +2616,17 @@ if active_tab == TAB_MF:
 # optional AI write-up explains it in plain words. Separate from the stock
 # screen - nothing here touches the stock scoring.
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=config.MF_NAV_CACHE_TTL, show_spinner="Loading fund data for every category...")
-def _mf_all_categories():
+def _mf_categories_for(cats):
+    """Fund data for several categories, loading the missing ones a few at a time."""
     import mutual_funds
     from concurrent.futures import ThreadPoolExecutor
-    cats = list(config.MUTUAL_FUNDS)
-    with ThreadPoolExecutor(max_workers=len(cats)) as ex:
-        return dict(zip(cats, ex.map(mutual_funds.load_category, cats)))
+    missing = [c for c in cats if not mutual_funds.is_loaded(c)]
+    if missing:
+        with st.spinner(f"Loading fund data for {len(missing)} categories ({', '.join(missing)}) - up to a "
+                        "minute the first time, then instant for the next few hours..."):
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                list(ex.map(mutual_funds.load_category, missing))
+    return {c: mutual_funds.load_category(c) for c in cats}
 
 
 PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressive": "🚀 Aggressive"}
@@ -2610,8 +2634,10 @@ PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressiv
 if active_tab == TAB_PORTFOLIO:
     with tab_portfolio:
         import mf_portfolio
+        import mutual_funds
         from ai_analyst import get_portfolio_review
 
+        mutual_funds.warm_up()  # load every category in the background
         st.subheader("🧭 Portfolio Analyzer (mutual funds)")
         st.caption(
             "Enter the mutual funds you hold and today's value of each. You get how your money is spread "
@@ -2690,7 +2716,8 @@ if active_tab == TAB_PORTFOLIO:
         if not _holdings and _amount <= 0:
             st.info("Add your funds above (or just enter an amount to invest) to see the check-up.")
         else:
-            _res = mf_portfolio.analyze(_holdings, _mf_all_categories(), _profile, _years, _amount, _sip, _tax)
+            _frames = _mf_categories_for(mf_portfolio.needed_categories(_holdings, _tax))
+            _res = mf_portfolio.analyze(_holdings, _frames, _profile, _years, _amount, _sip, _tax)
             _stt = _res["stats"]
 
             # --- 3. Check-up ----------------------------------------------------------
@@ -2721,7 +2748,8 @@ if active_tab == TAB_PORTFOLIO:
                 _hv = pd.DataFrame([{
                     "Fund": r["Fund"], "Category": r["Category"], "Value ₹": r["Value ₹"], "Share %": r["Share %"],
                     "Check": "⚠️ " + "; ".join(r["flags"]) if r["flags"]
-                    else ("✅ fine" if r["_code"] is not None else "— not on our list, mix only"),
+                    else (f"ℹ️ {r['note']}" if r.get("note")
+                          else ("✅ fine" if r["_code"] is not None else "— not on our list, mix only")),
                     "Past yearly return %": r.get("Yearly return %"), "Best in category %": r.get("Best in category %"),
                     "Expense ratio %": r.get("Expense ratio %"),
                 } for r in _res["holdings"]])
@@ -2730,9 +2758,10 @@ if active_tab == TAB_PORTFOLIO:
                     _hv[_c] = [("—" if v is None or v != v else f"{v:.2f}") for v in _hv[_c]]
                 st.dataframe(_hv.style.format({"Value ₹": "₹{:,.0f}", "Share %": "{:.1f}"}),
                              hide_index=True, use_container_width=True)
-                st.caption("Past yearly return = 5-year average growth (3-year, then 1-year, if the fund is "
-                           "younger; liquid funds 1-year). ⚠️ lagging = 2%+ a year behind the best fund in its "
-                           "category; costly = expense ratio 0.30%+ above the cheapest.")
+                st.caption("Past yearly return = 5-year average growth (3-year in categories with few 5-year-old "
+                           "funds; liquid funds 1-year). \"Best in category\" counts only established funds "
+                           f"(₹{mf_portfolio.MIN_SIZE_CR:,} Cr+ in size, ₹{mf_portfolio.MIN_SIZE_CR_LIQUID:,} Cr+ for liquid). "
+                           "⚠️ lagging = 2%+ a year behind that best; costly = expense ratio 0.30%+ above the cheapest.")
 
             # --- 4. What to invest in next ---------------------------------------------
             st.markdown("#### 4. What to invest in next")
@@ -2777,8 +2806,9 @@ if active_tab == TAB_PORTFOLIO:
                     "Within 3 years: 50% liquid, 35% large cap, 15% flexi.\n"
                     "- **Next money** is split by how far each part is below its target. Pieces under ₹500 "
                     "are folded into the biggest piece.\n"
-                    "- **Fund picks** come only from the funds on the Mutual Funds tab: the highest past yearly "
-                    "return in that part (5-year, else 3-year), then the lowest expense ratio.\n"
+                    "- **Fund picks** come from every direct-plan fund in AMFI's list, but only established "
+                    "ones: ₹1,000 Cr+ in size (₹5,000 Cr+ for liquid) with a 5-year record (3-year in categories "
+                    "where few funds are that old). Highest past yearly return wins, then the lower expense ratio.\n"
                     "- **Not included:** tax on gains, your other savings (FDs, PF, stocks), and exit loads on "
                     "money you might move - the course of action says when to check those."
                 )

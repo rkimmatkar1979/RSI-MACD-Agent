@@ -16,14 +16,24 @@ Money is grouped into five "buckets" (several fund categories can share one):
     Small cap         - Small Cap funds
 """
 
+import pandas as pd
+
 import config
 
 BUCKETS = ["Liquid (safety)", "Large cap (core)", "Flexi / ELSS", "Mid cap", "Small cap"]
+# Funds that invest across company sizes (and the hybrids, which mix large
+# companies with some debt) count towards the nearest part of the mix.
 CATEGORY_BUCKET = {
     "Liquid": "Liquid (safety)",
     "Large Cap": "Large cap (core)",
     "Index (Nifty 50)": "Large cap (core)",
+    "Aggressive Hybrid": "Large cap (core)",
+    "Balanced Advantage": "Large cap (core)",
     "Flexi Cap": "Flexi / ELSS",
+    "Multi Cap": "Flexi / ELSS",
+    "Large & Mid Cap": "Flexi / ELSS",
+    "Focused": "Flexi / ELSS",
+    "Value / Contra": "Flexi / ELSS",
     "ELSS (Tax Saver)": "Flexi / ELSS",
     "Mid Cap": "Mid cap",
     "Small Cap": "Small cap",
@@ -56,19 +66,40 @@ CONCENTRATION_PCT = 40    # one fund holding more than this % of everything
 MAX_FUNDS_PER_BUCKET = 2  # more than this many funds in one bucket = overlap
 DRIFT_PCT = 5             # bucket this far from target = worth fixing
 MIN_PIECE = 500           # smallest SIP / purchase most funds accept
+# Only established funds are recommended or used as the "best in category"
+# yardstick: a long enough record (5 years where the category has enough
+# such funds, else 3) and a decent size. Brand-new or tiny funds can top a
+# short return table by luck.
+MIN_SIZE_CR = 1000            # ₹ crore, equity and hybrid funds
+MIN_SIZE_CR_LIQUID = 5000     # ₹ crore, liquid funds
+MIN_FUNDS_WITH_5Y = 5
 
 OTHER_PREFIX = "Other "   # e.g. "Other Mid Cap fund" for funds not in our list
 
 
 def fund_options():
-    """Labels for the holdings picker: every listed fund, plus an "Other <category> fund" per category."""
+    """Labels for the holdings picker: every fund in AMFI's list (A-Z), plus an "Other <category> fund" per category."""
+    import mutual_funds
     opts = {}
-    for cat, funds in config.MUTUAL_FUNDS.items():
-        for f in funds:
+    universe = mutual_funds.load_universe()
+    for cat in mutual_funds.categories():
+        for f in universe.get(cat, []):
             opts[f"{f['name']} · {cat}"] = (cat, f["code"])
-    for cat in config.MUTUAL_FUNDS:
+    opts = dict(sorted(opts.items(), key=lambda kv: kv[0].lower()))
+    for cat in mutual_funds.categories():
         opts[f"{OTHER_PREFIX}{cat} fund"] = (cat, None)
     return opts
+
+
+def needed_categories(holdings, tax_saving=False):
+    """Categories whose fund data analyze() needs: those held, plus where new money can go."""
+    opts = fund_options()
+    cats = {opts[h["label"]][0] for h in holdings if h.get("label") in opts}
+    for b in BUCKETS:
+        cats.update(BUCKET_CATEGORIES[b])
+    if tax_saving:
+        cats.add("ELSS (Tax Saver)")
+    return sorted(cats)
 
 
 def target_split(profile, horizon_years):
@@ -78,28 +109,38 @@ def target_split(profile, horizon_years):
     return dict(RISK_PROFILES[profile]), f"{profile.lower()} mix for 3+ years"
 
 
-def _basis(row, is_liquid):
-    """(yearly return %, label) used to judge a fund: 5Y, else 3Y, else 1Y; liquid uses 1Y."""
-    order = ["1Y"] if is_liquid else ["5Y CAGR", "3Y CAGR", "1Y"]
-    for label in order:
-        v = row.get(label)
-        if v is not None and v == v:
-            return float(v), label
-    return None, None
+def _num(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if v != v else v
 
 
 def _category_stats(cat_df, category):
-    """Per-fund basis return / expense ratio plus the category's best values."""
+    """
+    Per-fund yearly return / expense ratio / size, plus the category's best
+    return and lowest expense ratio among established funds. Every fund in a
+    category is judged on the same period: 5-year average where at least
+    MIN_FUNDS_WITH_5Y big funds have one, else 3-year; liquid funds 1-year.
+    """
     is_liquid = category == config.LIQUID_CATEGORY
+    min_size = MIN_SIZE_CR_LIQUID if is_liquid else MIN_SIZE_CR
+    if is_liquid:
+        label = "1Y"
+    else:
+        big = cat_df[pd.to_numeric(cat_df.get("Size ₹ Cr"), errors="coerce") >= min_size] if "Size ₹ Cr" in cat_df else cat_df
+        label = "5Y CAGR" if pd.to_numeric(big.get("5Y CAGR"), errors="coerce").notna().sum() >= MIN_FUNDS_WITH_5Y else "3Y CAGR"
     rows = {}
     for _, r in cat_df.iterrows():
-        ret, label = _basis(r, is_liquid)
-        er = r.get("Expense ratio %")
-        rows[r["_code"]] = {"name": r["Fund"], "ret": ret, "ret_label": label,
-                            "er": float(er) if er is not None and er == er else None,
-                            "exit_load": r.get("Exit load"), "fund": r["_fund"]}
-    rets = [v["ret"] for v in rows.values() if v["ret"] is not None]
-    ers = [v["er"] for v in rows.values() if v["er"] is not None]
+        ret, size = _num(r.get(label)), _num(r.get("Size ₹ Cr"))
+        rows[r["_code"]] = {"name": r["Fund"], "ret": ret, "ret_label": label, "size": size,
+                            "er": _num(r.get("Expense ratio %")), "exit_load": r.get("Exit load"),
+                            "fund": r["_fund"],
+                            "established": ret is not None and size is not None and size >= min_size}
+    est = [v for v in rows.values() if v["established"]]
+    rets = [v["ret"] for v in est]
+    ers = [v["er"] for v in est if v["er"] is not None]
     return rows, (max(rets) if rets else None), (min(ers) if ers else None)
 
 
@@ -110,9 +151,11 @@ def _best_in_bucket(bucket, stats, tax_saving):
         cats = ["ELSS (Tax Saver)"] + cats
     best = None
     for cat in cats:
+        if cat not in stats:
+            continue
         rows, _, _ = stats[cat]
         for code, v in rows.items():
-            if v["ret"] is None:
+            if not v["established"]:
                 continue
             key = (v["ret"], -(v["er"] or 9))
             if tax_saving and cat == "ELSS (Tax Saver)":
@@ -135,7 +178,7 @@ def analyze(holdings, category_frames, profile="Balanced", horizon_years=5,
     """
     options = fund_options()
     tax_saving = tax_saving and horizon_years >= 3  # ELSS locks money for 3 years
-    stats = {cat: _category_stats(df, cat) for cat, df in category_frames.items()}
+    stats = {cat: _category_stats(df, cat) for cat, df in category_frames.items() if not df.empty}
     target, target_note = target_split(profile, horizon_years)
 
     rows = []
@@ -145,13 +188,19 @@ def analyze(holdings, category_frames, profile="Balanced", horizon_years=5,
             continue
         cat, code = options[label]
         crow = {"Fund": label.split(" · ")[0], "Category": cat, "Bucket": CATEGORY_BUCKET[cat],
-                "Value ₹": value, "_code": code, "flags": []}
+                "Value ₹": value, "_code": code, "flags": [], "note": None, "_established": False}
         if code is not None and cat in stats:
             frows, best_ret, min_er = stats[cat]
             v = frows.get(code, {})
             crow.update({"Yearly return %": v.get("ret"), "Return basis": v.get("ret_label"),
                          "Best in category %": best_ret, "Expense ratio %": v.get("er"),
-                         "Cheapest in category %": min_er, "Exit load": v.get("exit_load")})
+                         "Cheapest in category %": min_er, "Exit load": v.get("exit_load"),
+                         "_established": bool(v.get("established"))})
+            if v and v.get("ret") is None:
+                crow["note"] = f"too new to judge - under {v['ret_label'][0]} years of history"
+            elif v and not v.get("established"):
+                crow["note"] = "small fund (under ₹" + (f"{MIN_SIZE_CR_LIQUID:,}" if cat == config.LIQUID_CATEGORY
+                                                        else f"{MIN_SIZE_CR:,}") + " Cr) - judged, but not used as a pick"
             if v.get("ret") is not None and best_ret is not None and best_ret - v["ret"] >= LAG_GAP_PCT:
                 crow["flags"].append(f"lagging: {best_ret - v['ret']:.1f}% a year behind the best "
                                      f"{cat} fund ({v['ret_label']})")
@@ -215,7 +264,8 @@ def analyze(holdings, category_frames, profile="Balanced", horizon_years=5,
             if amt <= 0:
                 continue
             # Prefer a fund already held in this bucket that isn't flagged (fewer funds to track).
-            held_ok = [r for r in rows if r["Bucket"] == b and r["_code"] is not None and not r["flags"]]
+            held_ok = [r for r in rows if r["Bucket"] == b and r["_established"] and not r["flags"]
+                       and r["Category"] in BUCKET_CATEGORIES[b] + (["ELSS (Tax Saver)"] if tax_saving else [])]
             if held_ok:
                 pick = max(held_ok, key=lambda r: (r.get("Yearly return %") or 0))
                 plan.append({"Bucket": b, "Amount ₹": amt, "Fund": pick["Fund"], "Category": pick["Category"],

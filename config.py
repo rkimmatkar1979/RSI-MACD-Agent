@@ -599,6 +599,20 @@ LIQUID_FUND_EXIT_LOAD = [
 ]
 _EQ_1Y = [(365, 1.0)]
 
+# Typical exit load per category, used for funds whose exit load hasn't
+# been checked by hand (shown with "~" and "typical" in the app). Most
+# active equity and hybrid funds charge 1% if sold within a year; most
+# Nifty 50 index funds charge nothing or a tiny amount for a few days.
+MF_TYPICAL_EXIT_LOAD = {
+    "Index (Nifty 50)": [],
+    "Liquid": LIQUID_FUND_EXIT_LOAD,   # SEBI-mandated, same for every liquid fund
+    "_default": _EQ_1Y,
+}
+
+# The fund list itself comes from AMFI's daily list of every scheme
+# (mutual_funds.load_universe): every direct-plan growth option in the
+# categories below. The funds here are the ones whose exit loads were
+# checked by hand; they're also the fallback list if AMFI can't be reached.
 # Category -> list of funds. "code" is the AMFI scheme code (api.mfapi.in).
 MUTUAL_FUNDS = {
     "Large Cap": [
@@ -649,3 +663,4 @@ LIQUID_CATEGORY = "Liquid"
 
 MF_NAV_CACHE_TTL = 6 * 3600        # NAVs publish once a day
 MF_DETAILS_CACHE_TTL = 24 * 3600   # expense ratios update monthly
+MF_UNIVERSE_CACHE_TTL = 24 * 3600  # AMFI's list of all schemes

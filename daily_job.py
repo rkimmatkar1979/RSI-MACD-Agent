@@ -44,6 +44,11 @@ def _require_cloud_db():
 
 
 def cmd_scan():
+    # A scheduled run obeys the config.py switch; a manual "Run workflow"
+    # click (or running this by hand) always scans.
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule" and not config.DAILY_AUTO_SCAN:
+        _summary("Daily auto-scan is switched off (DAILY_AUTO_SCAN = False in config.py) - skipped.")
+        return 0
     if not is_trading_day():
         _summary("Weekend - no scan.")
         return 0

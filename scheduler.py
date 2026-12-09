@@ -177,6 +177,8 @@ def should_auto_scan():
     check so concurrent visitors during that visible scan's run time don't
     each also decide to trigger - only the first caller per day gets True.
     """
+    if not config.DAILY_AUTO_SCAN:
+        return False  # automatic scans switched off in config.py - scan by hand
     if not is_trading_day():
         return False
 

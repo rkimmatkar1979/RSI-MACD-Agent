@@ -1,5 +1,6 @@
 # After-close daily scan, so the Shortlist and ML tracking update without
-# anyone opening the app. Runs the same pipeline as "Run Full Scan Now".
+# anyone opening the app. Scheduled runs only scan when DAILY_AUTO_SCAN =
+# True in config.py; the "Run workflow" button always scans. Runs the same pipeline as "Run Full Scan Now".
 # If the scan fails, too few stocks load, or ML-2 doesn't finish, the run
 # fails and GitHub emails you. Each run's page shows today's top 15.
 name: Daily scan
@@ -26,9 +27,21 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
+      - name: Check the DAILY_AUTO_SCAN switch in config.py
+        id: switch
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ] || grep -Eq '^DAILY_AUTO_SCAN *= *True' config.py; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Daily auto-scan is switched off (DAILY_AUTO_SCAN = False in config.py) - skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-python@v5
+        if: steps.switch.outputs.run == 'true'
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+        if: steps.switch.outputs.run == 'true'
       - run: python daily_job.py scan
+        if: steps.switch.outputs.run == 'true'

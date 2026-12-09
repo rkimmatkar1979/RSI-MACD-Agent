@@ -93,7 +93,7 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 
 ## 4. How a scan works, step by step
 
-A scan runs in one of four ways:
+A scan runs in one of four ways. **Automatic scans are currently switched OFF** (`DAILY_AUTO_SCAN = False` in `config.py`): the owner scans by hand. Set it to `True` to turn the first two back on.
 - **scheduled, every weekday at about 16:30 IST**, by a GitHub Actions job (`.github/workflows/daily-scan.yml` → `python daily_job.py scan`). Nobody needs to open the app. See section 7B.
 - **as a fallback**, when someone opens the app after 18:00 IST on a trading day and no scan exists for that date yet. It never auto-scans during market hours, so a morning visit can't save an intraday scan in place of the closing one.
 - **by hand**, with the **🔍 Run Full Scan Now** button in the sidebar;
@@ -264,7 +264,7 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
 
 ### 7B. Hands-free running (GitHub Actions)
-Three scheduled jobs in `.github/workflows/`, all running `daily_job.py`. A job that finds a problem fails, and GitHub emails the repository owner about the failed run.
+Three scheduled jobs in `.github/workflows/`, all running `daily_job.py`. The daily scan only runs on its schedule when `DAILY_AUTO_SCAN = True` in `config.py` (currently **False**); its "Run workflow" button always works. The backup and verdict jobs aren't affected by the switch. A job that finds a problem fails, and GitHub emails the repository owner about the failed run.
 
 | Job | When | What it does |
 |---|---|---|
@@ -462,7 +462,7 @@ Percentile scoring (rule-based) over the whole backtest:
 | Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
 | Combined picks box | Shortlist tab, read-only: Live 70% + ML-2 30% top 15 next to the Shortlist |
 | Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
-| Running | Scheduled daily scan, weekly backup and monthly verdict via GitHub Actions (section 7B); page-load scan only as an evening fallback |
+| Running | Automatic daily scans **switched off** (`DAILY_AUTO_SCAN = False`); the owner scans by hand. Weekly backup and monthly verdict run via GitHub Actions (section 7B) |
 | Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile on the "finished" columns. Switch the Shortlist only if a combined version is clearly ahead. |
 
 ---
@@ -496,7 +496,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `AUTH_ENABLED`, `AUTH_MAX_USERS`, `AUTH_ADMIN_EMAILS` | from secrets | Login and access |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | from secrets | Cloud database (required for the scheduled jobs and for data to survive app restarts) |
 | `SCAN_LOCK_TTL_SECONDS` (scheduler.py) | 120 | How long the auto-scan lock blocks a duplicate scan |
-| `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time |
+| `DAILY_AUTO_SCAN` | False | Master switch for automatic scans (scheduled GitHub scan + evening page-load scan). False = scan by hand only |
+| `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time (when the switch is on) |
 | `FETCH_ATTEMPTS` (ta_engine.py) | 2 | Download tries per stock |
 | `RESULTS_WARN_DAYS` / `SECTOR_CROWD_MIN` (app.py) | 7 / 4 | Heads-up: results within 7 days; 4+ stocks in one sector |
 

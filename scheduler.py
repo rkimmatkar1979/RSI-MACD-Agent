@@ -27,16 +27,22 @@ from datetime import datetime
 import config
 import db_handler
 from ai_analyst import get_ai_recommendations, get_sector_outlook
+from ml import paper_trade as _paper_trade
+from ml import shadow_picks as _shadow_picks
 from ml.paper_trade import run_in_background as run_ml_paper_trade_in_background
 from ml.shadow_picks import run_in_background as run_shadow_picks_in_background
 from strategy import generate_shortlist
 from ta_engine import is_market_open, is_trading_day  # re-exported for callers (e.g. app.py)
 
 
-def run_pipeline(tickers=None, progress_callback=None):
+def run_pipeline(tickers=None, progress_callback=None, background=True):
     """
     Executes the full pipeline once: scan -> score -> AI commentary
     (per-stock + sector-wide) -> persist.
+
+    background=False runs the ML paper-trade and shadow loggers in this
+    thread instead of daemon threads - needed by the scheduled daily job
+    (daily_job.py), whose process would otherwise exit and kill them.
 
     Returns (shortlist_df, ai_commentary, scan_date).
     """
@@ -46,7 +52,7 @@ def run_pipeline(tickers=None, progress_callback=None):
     if not _pipeline_lock.acquire(blocking=False):
         raise RuntimeError("Another scan is already running - wait a couple of minutes and refresh.")
     try:
-        return _run_pipeline_locked(tickers, progress_callback)
+        return _run_pipeline_locked(tickers, progress_callback, background)
     finally:
         _pipeline_lock.release()
 
@@ -54,7 +60,7 @@ def run_pipeline(tickers=None, progress_callback=None):
 _pipeline_lock = threading.Lock()
 
 
-def _run_pipeline_locked(tickers, progress_callback):
+def _run_pipeline_locked(tickers, progress_callback, background=True):
     db_handler.init_db()
 
     if tickers is None:
@@ -81,14 +87,20 @@ def _run_pipeline_locked(tickers, progress_callback):
     # tab already shows confidence for, rather than independently scoring
     # the full universe.
     if not shortlist.empty:
-        run_ml_paper_trade_in_background(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
+        if background:
+            run_ml_paper_trade_in_background(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
+        else:
+            _paper_trade._safe_run(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
 
     # Fire-and-forget shadow tracking (ml/shadow_picks.py): logs what the
     # live score and the live+ML-2 blends / percentile version WOULD pick
     # today, for comparison on fresh data. Full-universe scans only; never
     # touches the shortlist above.
     if list(tickers) == list(config.SCAN_UNIVERSE):
-        run_shadow_picks_in_background(run_key=scan_date)
+        if background:
+            run_shadow_picks_in_background(run_key=scan_date)
+        else:
+            _shadow_picks._safe_log(run_key=scan_date)
 
     return shortlist, ai_commentary, scan_date
 
@@ -138,6 +150,17 @@ def _acquire_scan_lock(ttl=SCAN_LOCK_TTL_SECONDS, path=SCAN_LOCK_PATH):
     return False
 
 
+AUTO_SCAN_FALLBACK_AFTER = "18:00"   # IST - the daily job runs ~16:30
+
+
+def _past_fallback_time(now=None):
+    import pytz
+    tz = pytz.timezone(config.MARKET_TIMEZONE)
+    now = now or datetime.now(tz)
+    h, m = (int(x) for x in AUTO_SCAN_FALLBACK_AFTER.split(":"))
+    return (now.hour, now.minute) >= (h, m)
+
+
 def should_auto_scan():
     """
     True the first time this is called on a trading day with no scan yet
@@ -155,6 +178,13 @@ def should_auto_scan():
     each also decide to trigger - only the first caller per day gets True.
     """
     if not is_trading_day():
+        return False
+
+    # The scheduled daily job (daily_job.py via GitHub Actions) scans after
+    # the close. The page-load scan is only a fallback for an evening when
+    # that job didn't run - and never during the day, so a morning visit
+    # can't record an intraday scan for the date in place of the closing one.
+    if not _past_fallback_time():
         return False
 
     today = datetime.now().strftime("%Y-%m-%d")

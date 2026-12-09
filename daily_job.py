@@ -1,0 +1,151 @@
+"""
+Scheduled jobs for hands-free running (see .github/workflows/). Each command
+exits non-zero when something needs attention, so GitHub emails you about
+the failed run - no extra accounts or passwords needed.
+
+    python daily_job.py scan            # after-close daily scan + health check
+    python daily_job.py backup <dir>    # dump every database table to CSV
+    python daily_job.py verdict <file>  # ML verdict report (markdown) for the monthly issue
+
+The scan runs the exact same pipeline as the app's "Run Full Scan Now"
+button (scheduler.run_pipeline), so scores, the shortlist and the ML
+tracking are identical - it just doesn't need anyone to open the page.
+"""
+
+import os
+import sys
+
+import pandas as pd
+
+import config
+import db_handler
+from scheduler import is_trading_day, run_pipeline
+
+GTT_TARGET_MULT = 1.085
+MAX_MISSING_STOCKS = 5
+
+
+def _summary(md):
+    """Print, and add to the GitHub Actions run page when running there."""
+    print(md)
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(md + "\n")
+
+
+def _require_cloud_db():
+    """On GitHub Actions a local SQLite file vanishes after the run - refuse to scan into it."""
+    if os.getenv("GITHUB_ACTIONS") and not (config.TURSO_DATABASE_URL and config.TURSO_AUTH_TOKEN):
+        _summary("❌ TURSO_DATABASE_URL / TURSO_AUTH_TOKEN repository secrets are not set, so results "
+                 "would be thrown away. Add them under Settings → Secrets and variables → Actions.")
+        return False
+    return True
+
+
+def cmd_scan():
+    if not is_trading_day():
+        _summary("Weekend - no scan.")
+        return 0
+    if not _require_cloud_db():
+        return 1
+
+    shortlist, commentary, scan_date = run_pipeline(background=False)
+
+    meta = db_handler.get_scan_meta(scan_date)
+    total = meta.get("universe_size") or len(config.SCAN_UNIVERSE)
+    loaded = meta.get("loaded_count")
+    run = db_handler.get_shadow_run(scan_date) or {}
+    problems = []
+    if loaded is None or loaded < total - MAX_MISSING_STOCKS:
+        problems.append(f"only {loaded}/{total} stocks loaded")
+    if run.get("status") != "done":
+        problems.append(f"ML-2 didn't finish ({run.get('status', 'no record')}: {run.get('message', '')})")
+    if shortlist.empty:
+        problems.append("the shortlist is empty")
+    ai_note = ""
+    if isinstance(commentary, str) and commentary.startswith("AI analysis skipped"):
+        ai_note = "AI write-ups skipped (LLM_API_KEY secret not set) - everything else is unaffected."
+
+    ranks = pd.DataFrame()
+    if run.get("shadow_scan_date"):
+        ranks = db_handler.get_shadow_ranks(run["shadow_scan_date"])
+    rank_of = dict(zip(ranks["ticker"], ranks["blend70_rank"])) if not ranks.empty else {}
+
+    lines = [f"## SwingEdge scan {scan_date}",
+             f"Loaded {loaded}/{total} stocks · ML-2: {run.get('status', 'no record')}", ""]
+    if problems:
+        lines += ["### ⚠️ Needs attention", *[f"- {p}" for p in problems], ""]
+    if ai_note:
+        lines += [f"_{ai_note}_", ""]
+    if not shortlist.empty:
+        lines += ["| Stock | Score | Close | +8.5% Target | Combined # |", "|---|---|---|---|---|"]
+        for _, r in shortlist.iterrows():
+            cr = rank_of.get(r["ticker"])
+            lines.append(f"| {r['ticker'].replace('.NS', '')} | {r['score']:.0f} | ₹{r['close']:,.2f} | "
+                         f"₹{r['close'] * GTT_TARGET_MULT:,.2f} | {'—' if cr is None else '#' + str(int(cr))} |")
+    _summary("\n".join(lines))
+    return 1 if problems else 0
+
+
+# Trading data only. Tables holding people's email addresses (logins, usage
+# events, per-user watchlists and custom analyses) are left out on purpose:
+# on a public repository, Actions backup files can be downloaded by others.
+BACKUP_TABLES = ["scans", "signals", "sector_trends", "ai_commentary_cache",
+                 "ml_predictions", "shadow_picks", "shadow_ranks", "shadow_runs"]
+
+
+def cmd_backup(out_dir):
+    if not _require_cloud_db():
+        return 1
+    os.makedirs(out_dir, exist_ok=True)
+    with db_handler.get_connection() as conn:
+        existing = {r["name"] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        tables = [t for t in BACKUP_TABLES if t in existing]
+        counts = {}
+        for t in tables:
+            rows = conn.execute(f"SELECT * FROM {t}").fetchall()
+            df = pd.DataFrame([dict(r) for r in rows])
+            df.to_csv(os.path.join(out_dir, f"{t}.csv"), index=False)
+            counts[t] = len(df)
+    _summary("## Database backup\n" + "\n".join(f"- {t}: {n} rows" for t, n in counts.items()))
+    return 0 if counts else 1
+
+
+def cmd_verdict(out_file):
+    if not _require_cloud_db():
+        return 1
+    from ml.shadow_picks import VERDICT_GOAL_TRADES, VERDICT_NAMES, evaluate, verdict_numbers, verdict_text
+    _, detail = evaluate()
+    nums = verdict_numbers(detail)
+    resolved, verdict = verdict_text(nums)
+    lines = ["Monthly check of the live score vs the live + ML blends, on trades logged since tracking "
+             "started (same rules as the backtest: buy next open, sell at +8%, else close after 63 "
+             "trading days).", "",
+             f"**Completed trades: {resolved} / {VERDICT_GOAL_TRADES}**", "",
+             "| List | Finished trades | Net profit per 100 trades (₹10k each) | Deep losers (>15% down) |",
+             "|---|---|---|---|"]
+    for v, label in VERDICT_NAMES.items():
+        x = nums[v]
+        money = f"₹{x['rs_per_100']:,.0f}" if x["rs_per_100"] is not None else "—"
+        deep = f"{x['deep']} ({x['deep_per_100']:.1f} per 100)" if x["n"] else "—"
+        lines.append(f"| {label} | {x['n']} | {money} | {deep} |")
+    lines += ["", f"**Verdict:** {verdict}"]
+    md = "\n".join(lines)
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(md)
+    _summary(md)
+    return 0
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "scan":
+        sys.exit(cmd_scan())
+    if cmd == "backup" and len(sys.argv) > 2:
+        sys.exit(cmd_backup(sys.argv[2]))
+    if cmd == "verdict" and len(sys.argv) > 2:
+        sys.exit(cmd_verdict(sys.argv[2]))
+    print(__doc__)
+    sys.exit(2)

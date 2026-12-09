@@ -1,0 +1,33 @@
+# On the 1st of each month: is live + ML beating the live score yet?
+# Posts the numbers as a new GitHub issue, which GitHub emails to you.
+name: Monthly ML verdict
+
+on:
+  schedule:
+    - cron: "0 4 1 * *"      # 1st of the month, 09:30 IST
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  verdict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python daily_job.py verdict verdict.md
+      - name: Post as an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue create --title "ML verdict - $(date +'%b %Y')" --body-file verdict.md

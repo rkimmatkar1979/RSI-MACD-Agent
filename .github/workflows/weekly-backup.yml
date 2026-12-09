@@ -1,0 +1,31 @@
+# Weekly copy of the trading-data tables (CSV files), kept 90 days. Tables
+# with email addresses are left out (see daily_job.BACKUP_TABLES). Download it
+# from the run's page under "Artifacts" if the database is ever lost.
+name: Weekly backup
+
+on:
+  schedule:
+    - cron: "30 3 * * 0"     # Sunday 09:00 IST
+  workflow_dispatch: {}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python daily_job.py backup backup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swingedge-db-backup-${{ github.run_number }}
+          path: backup/
+          retention-days: 90

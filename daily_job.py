@@ -6,6 +6,7 @@ the failed run - no extra accounts or passwords needed.
     python daily_job.py scan            # after-close daily scan + health check
     python daily_job.py backup <dir>    # dump every database table to CSV
     python daily_job.py verdict <file>  # ML verdict report (markdown) for the monthly issue
+    python daily_job.py funds           # download every mutual fund category and save it to the database
 
 The scan runs the exact same pipeline as the app's "Run Full Scan Now"
 button (scheduler.run_pipeline), so scores, the shortlist and the ML
@@ -144,6 +145,15 @@ def cmd_verdict(out_file):
     return 0
 
 
+def cmd_funds():
+    """Refresh the saved mutual fund data (the tabs also do this by themselves in the background)."""
+    import mutual_funds
+    res = mutual_funds.refresh_all()
+    _summary("## Mutual fund data refresh\n" + "\n".join(
+        f"- {cat}: {'✅' if ok else '⚠️ incomplete, old copy kept'} ({n} funds)" for cat, (ok, n) in res.items()))
+    return 0 if all(ok for ok, _ in res.values()) else 1
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "scan":
@@ -152,5 +162,7 @@ if __name__ == "__main__":
         sys.exit(cmd_backup(sys.argv[2]))
     if cmd == "verdict" and len(sys.argv) > 2:
         sys.exit(cmd_verdict(sys.argv[2]))
+    if cmd == "funds":
+        sys.exit(cmd_funds())
     print(__doc__)
     sys.exit(2)

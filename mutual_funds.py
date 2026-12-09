@@ -17,6 +17,8 @@ ratio, so past returns already include its cost - the calculator does NOT
 subtract the expense ratio a second time.
 """
 
+import io
+import json
 import re
 import threading
 import time
@@ -119,9 +121,107 @@ def warm_up():
 
 
 def is_loaded(category):
-    """True if this category's data is already in the cache (opening it won't wait)."""
-    hit = _memo.get(("category", category))
-    return bool(hit) and time.time() - hit[0] < config.MF_NAV_CACHE_TTL
+    """True if opening this category won't wait: it's in memory or saved in the database (any age)."""
+    key = ("category", category)
+    if key in _memo:
+        return True
+    with _memo_locks[key]:
+        if key not in _memo:
+            saved = _db_load(category)
+            if saved is None:
+                return False
+            _memo[key] = (saved[1], saved[0])
+    return True
+
+
+# --------------------------------------------------- saved copies in the database
+# Each category's table (without the raw price history) is saved in the
+# database after every download, so the tabs open instantly - even right
+# after the app restarts. A copy older than MF_NAV_CACHE_TTL is still shown
+# straight away while a fresh one downloads in the background, one category
+# at a time ("stale while refreshing").
+_DROP_BEFORE_SAVE = ["_nav", "_fund"]
+_refresh_queue, _refresh_lock = [], threading.Lock()
+_refresh_worker = None
+
+
+def _db_save(category, df):
+    try:
+        import db_handler
+        data = df.drop(columns=[c for c in _DROP_BEFORE_SAVE if c in df]).to_json(orient="records")
+        db_handler.save_mf_category(category, data, time.time())
+    except Exception as e:
+        print(f"[mutual_funds] couldn't save {category} to the database: {e}")
+
+
+def _db_load(category):
+    """(DataFrame, fetched_at epoch) from the database, or None."""
+    try:
+        import db_handler
+        saved = db_handler.get_mf_category(category)
+        if not saved:
+            return None
+        data, fetched_at = saved
+        df = pd.read_json(io.StringIO(data), orient="records", convert_dates=False)
+        if df.empty:
+            return None
+    except Exception as e:
+        print(f"[mutual_funds] couldn't read saved {category}: {e}")
+        return None
+    # Re-attach each fund's details (exit load, lock-in) from today's list,
+    # so a hand-checked exit load added later shows up on old copies too.
+    by_code = {f["code"]: f for f in load_universe().get(category, [])}
+    df["_fund"] = [by_code.get(int(c)) or _with_exit_load({"code": int(c), "isin": None, "name": n}, category)
+                   for c, n in zip(df["_code"], df["Fund"])]
+    df["Exit load"] = [exit_load_text(f) for f in df["_fund"]]
+    df["_nav"] = [pd.Series(dtype=float)] * len(df)
+    return df, float(fetched_at)
+
+
+def _fresh_download(category):
+    df = _load_category(category)
+    ok = not df.empty and df["NAV date"].notna().mean() >= 0.8  # don't save a half-failed download
+    if ok:
+        _db_save(category, df)
+    return df, ok
+
+
+def _queue_refresh(category):
+    """Download a fresh copy in the background (one category at a time)."""
+    global _refresh_worker
+    with _refresh_lock:
+        if category not in _refresh_queue:
+            _refresh_queue.append(category)
+        if _refresh_worker is not None and _refresh_worker.is_alive():
+            return
+
+        def run():
+            while True:
+                with _refresh_lock:
+                    if not _refresh_queue:
+                        return
+                    cat = _refresh_queue[0]
+                try:
+                    df, ok = _fresh_download(cat)
+                    if ok:
+                        _memo[("category", cat)] = (time.time(), df)
+                except Exception as e:
+                    print(f"[mutual_funds] background refresh of {cat} failed: {e}")
+                with _refresh_lock:
+                    _refresh_queue.remove(cat)
+        _refresh_worker = threading.Thread(target=run, name="mf-refresh", daemon=True)
+        _refresh_worker.start()
+
+
+def refresh_all():
+    """Download every category now and save it (for `python daily_job.py funds`). Returns {category: ok}."""
+    out = {}
+    for cat in categories():
+        df, ok = _fresh_download(cat)
+        if ok:
+            _memo[("category", cat)] = (time.time(), df)
+        out[cat] = (ok, len(df))
+    return out
 
 
 def _with_exit_load(fund, category):
@@ -129,7 +229,7 @@ def _with_exit_load(fund, category):
     checked = {f["code"]: f for f in config.MUTUAL_FUNDS.get(category, [])}
     if fund["code"] in checked:
         f = checked[fund["code"]]
-        return {**fund, "exit_load": f["exit_load"], "exit_load_known": True,
+        return {**fund, "exit_load": f["exit_load"], "exit_load_known": True, "free_pct": f.get("free_pct"),
                 "lock_in_years": f.get("lock_in_years") or LOCK_IN_YEARS.get(category)}
     typical = config.MF_TYPICAL_EXIT_LOAD.get(category, config.MF_TYPICAL_EXIT_LOAD["_default"])
     return {**fund, "exit_load": [] if category in LOCK_IN_YEARS else typical,
@@ -180,23 +280,47 @@ def _parse_universe(text):
     return {cat: [_with_exit_load(f, cat) for f in funds.values()] for cat, funds in out.items()}
 
 
+_UNIVERSE_KEY = "__amfi_fund_list__"  # row in mf_category_data holding the saved fund list
+
+
 def load_universe():
     """
     {category: [fund dicts]} for every direct-plan growth fund in our
     categories, from AMFI's daily scheme list. Falls back to the hand-checked
     config.MUTUAL_FUNDS list if AMFI can't be reached.
     """
+    def with_loads(raw):
+        return {cat: [_with_exit_load({"code": f["code"], "isin": f.get("isin"), "name": f["name"]}, cat)
+                      for f in funds] for cat, funds in raw.items()}
+
     def fetch():
+        # A copy saved in the database within the last day saves a 1-2 s download.
+        saved = None
+        try:
+            import db_handler
+            saved = db_handler.get_mf_category(_UNIVERSE_KEY)
+            if saved and time.time() - float(saved[1]) < config.MF_UNIVERSE_CACHE_TTL:
+                return with_loads(json.loads(saved[0]))
+        except Exception as e:
+            print(f"[mutual_funds] couldn't read the saved fund list: {e}")
         try:
             r = _get(UNIVERSE_URL, timeout=60)
             uni = _parse_universe(r.text)
             if sum(len(v) for v in uni.values()) >= 100:
+                try:
+                    import db_handler
+                    raw = {cat: [{k: f[k] for k in ("code", "isin", "name")} for f in funds] for cat, funds in uni.items()}
+                    db_handler.save_mf_category(_UNIVERSE_KEY, json.dumps(raw), time.time())
+                except Exception as e:
+                    print(f"[mutual_funds] couldn't save the fund list: {e}")
                 return uni
-            print("[mutual_funds] AMFI list looked incomplete - using the built-in list")
+            print("[mutual_funds] AMFI list looked incomplete")
         except Exception as e:
-            print(f"[mutual_funds] AMFI fund list unavailable ({e}) - using the built-in list")
-        return {cat: [_with_exit_load({"code": f["code"], "isin": None, "name": f["name"]}, cat) for f in funds]
-                for cat, funds in config.MUTUAL_FUNDS.items()}
+            print(f"[mutual_funds] AMFI fund list unavailable ({e})")
+        if saved:  # an old saved list beats the short built-in one
+            return with_loads(json.loads(saved[0]))
+        print("[mutual_funds] using the built-in fund list")
+        return with_loads(config.MUTUAL_FUNDS)
     return _cached("universe", config.MF_UNIVERSE_CACHE_TTL, fetch)
 
 # Return windows shown in the comparison table: (label, days, annualise?)
@@ -301,6 +425,8 @@ def exit_load_text(fund):
             parts.append(f"{pct:g}% if sold within {span}" if prev == 0 else f"{pct:g}% within {span}")
             prev = max_days
         text = "; ".join(parts) + "; nil after"
+        if fund.get("free_pct"):
+            text += f" (first {fund['free_pct']}% of units free)"
     return text if fund.get("exit_load_known", True) else f"~{text} (typical)"
 
 
@@ -308,10 +434,32 @@ def load_category(category):
     """
     DataFrame, one row per fund in the category, biggest funds first: name,
     code, fund size, NAV date and value, the window returns, expense ratio,
-    exit load text, plus the raw NAV series (column "_nav") for the
-    calculator. Cached in-process for config.MF_NAV_CACHE_TTL.
+    exit load text (column "_nav" holds the raw prices only right after a
+    download). Served from memory or the database copy straight away; a copy
+    older than config.MF_NAV_CACHE_TTL is refreshed in the background. Only
+    a category that has never been downloaded makes the caller wait.
     """
-    return _cached(("category", category), config.MF_NAV_CACHE_TTL, lambda: _load_category(category))
+    key = ("category", category)
+    with _memo_locks[key]:
+        hit = _memo.get(key)
+        if hit is None:
+            saved = _db_load(category)
+            if saved is not None:
+                df, fetched_at = saved
+                hit = _memo[key] = (fetched_at, df)
+        if hit is not None:
+            if time.time() - hit[0] >= config.MF_NAV_CACHE_TTL:
+                _queue_refresh(category)
+            return hit[1]
+        df, _ = _fresh_download(category)
+        _memo[key] = (time.time(), df)
+        return df
+
+
+def data_age_hours(category):
+    """How old the shown copy of this category is, in hours (None if not loaded)."""
+    hit = _memo.get(("category", category))
+    return None if hit is None else (time.time() - hit[0]) / 3600
 
 
 def _load_category(category):

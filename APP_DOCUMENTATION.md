@@ -219,6 +219,7 @@ Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the
 Laid out for quick daily use, including on a phone. Top to bottom:
 
 1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
+   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by Combined #, then score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
@@ -228,6 +229,7 @@ Laid out for quick daily use, including on a phone. Top to bottom:
    - **Row order:** pinned ⭐ stocks first, then by Combined #. Stocks with no combined position come last, by live score. **This only changes the order. Which 15 stocks are on the shortlist is still decided by the live score alone.**
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
    - Header `<Ticker> (<Sector>) — Live Score <X>/100`, the ☆ Pin button, and the stock's combined score, ML rank and whether it's in the combined top 15.
+   - A blue **"📰 Why it dropped (AI, from recent news)"** line: one sentence on whether the fall looks like company news, the whole sector falling, or no clear reason (broad market). Written by the LLM once per scan for all shortlisted stocks on a background thread, from each stock's recent headlines plus its distance from the 90-day and 52-week highs and its sector's 10-day move. Hidden when no LLM key is set or the call fails. **Information only: it never changes a score or the shortlist.**
    - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
    - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
    - Nearest Fib, 52W High, Vol vs 20D Avg, Buy % / Sell %, Sector Trend (10D), then the plain-word reasons.
@@ -238,7 +240,7 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
 10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
 
-- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values arrive, then stops. The selected stock stays selected even when the rows re-sort.
+- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values (and the 📰 "Why it dropped" lines) arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
 - **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
 
@@ -248,6 +250,7 @@ Completely separate from the stock screen: nothing here touches the score or the
 - **Two views:** 📈 **Mutual funds**, with a category picker (Large Cap, Large & Mid Cap, Flexi Cap, Multi Cap, Mid Cap, Small Cap, Focused, Value / Contra, ELSS (Tax Saver), Index (Nifty 50), Aggressive Hybrid, Balanced Advantage), and 💧 **Liquid funds** as their own category.
 - **Every fund, not a hand-picked few:** the list is every open-ended, direct-plan, growth-option fund in each category, read daily from AMFI's official scheme list (`NAVAll.txt`), about 460 funds in all (e.g. 34 large cap, 46 flexi cap, 48 liquid). Sorted **biggest first** (fund size in ₹ crore), so the well-known funds are at the top. A **🔍 Find a fund** box narrows the table. Sectoral/thematic funds aren't included.
 - **Side-by-side table:** fund size, returns over 1M / 6M / 1Y / 3Y CAGR / 5Y CAGR (liquid funds: 7D / 1M / 3M scaled to a yearly rate, plus 1Y), expense ratio, exit load and NAV date. The best value in each column (across the whole category) is shaded green.
+- **📱 Card view (phone-friendly)** switch: one card per fund instead of the wide table (the first 15, the rest behind "Show all"). It starts out matching the Shortlist's card-view choice. The calculator results and the Portfolio Analyzer tables switch too.
 - **Calculator: "which fund leaves you with the most money?"** Enter a lump sum or a monthly SIP and how long you'll hold (liquid funds: lump sum, in days). Every fund is ranked by the ₹ you'd get back after exit load, and the winner and its lead over second place are shown.
   - Example: ₹1,00,000 lump sum for 3 years in Large Cap → the top fund projects about ₹1.5 lakh.
   - **Projection** = the fund's own past yearly return carried forward: 5-year CAGR for holds of 3 years or more (3-year if the fund is younger), 3-year CAGR for shorter holds, 1-year for liquid funds. **Past returns don't guarantee future ones** - it's a comparison, not a promise.
@@ -256,8 +259,8 @@ Completely separate from the stock screen: nothing here touches the score or the
   - **ELSS** shows as locked when held under 3 years (each SIP instalment has its own 3-year lock-in).
   - **Not included:** tax on gains and stamp duty.
   - Equity funds under 3 years old aren't projected ("Too new to project"): one good year says little.
-- **Data:** fund list from AMFI (cached 24 hours); NAVs from AMFI via `api.mfapi.in` (last 5 years, cached 6 hours); expense ratios and fund size from Kuvera's data via `mf.captnemo.in` (cached 24 hours). **Exit loads:** no free source has them. The 28 most popular funds were checked by hand (`config.MUTUAL_FUNDS`, Dec 2026); every other fund shows its category's usual load marked "~ … (typical)" (`config.MF_TYPICAL_EXIT_LOAD`: 1% within a year for active equity and hybrid funds, nil for Nifty 50 index funds; liquid funds all share SEBI's fixed load, so theirs is exact).
-- **Speed:** a category takes about 20 seconds to load the first time (the free data sites are slow), then it's instant for 6 hours. Opening either fund tab starts loading all categories in the background.
+- **Data:** fund list from AMFI (cached 24 hours); NAVs from AMFI via `api.mfapi.in` (last 5 years, cached 6 hours); expense ratios and fund size from Kuvera's data via `mf.captnemo.in` (cached 24 hours). **Exit loads:** no free source has them. 64 funds (the biggest ~5 in each category) were checked by hand against their fund pages (`config.MUTUAL_FUNDS`, Dec 2026), including SBI's newer 0.25% / 0.10% tiers and the share of units some funds let go free each year ("first 10% of units free"; the calculator ignores that allowance, to stay on the safe side). Every other fund shows its category's usual load marked "~ … (typical)" (`config.MF_TYPICAL_EXIT_LOAD`: 1% within a year for active equity and hybrid funds, nil for Nifty 50 index funds; liquid funds all share SEBI's fixed load, so theirs is exact).
+- **Speed:** each category is saved in the database (table `mf_category_data`) after it loads, so the tabs open instantly, even after the app restarts. A saved copy older than 6 hours is shown straight away and refreshed in the background (a copy is only replaced when at least 80% of its NAVs came through). Only a category never loaded before waits for the download (about 10-30 seconds). `python daily_job.py funds` refreshes every category by hand; nothing schedules it.
 
 ### 🧭 Portfolio Analyzer tab (everyone sees it; after ML Predictions)
 A check-up for the mutual funds someone already holds, and where their next money should go. Also separate from the stock screen. A rule-based guide using past returns, not advice from a SEBI-registered adviser.
@@ -267,6 +270,7 @@ A check-up for the mutual funds someone already holds, and where their next mone
 3. **Check-up:** portfolio value, share in equity, average expense ratio, yearly fees in ₹, average past return; a **mix vs target** chart; and each fund marked ✅ fine or ⚠️ **lagging** (2%+ a year behind the best fund in its category) / **costly** (expense ratio 0.30%+ above the cheapest).
 4. **What to invest in next:** the amount split across funds, e.g. *₹20,000 SIP → ₹4,100 Axis Liquid, ₹10,500 HDFC Flexi Cap, ₹5,400 HDFC Mid Cap*. Money goes to the parts furthest below target, so the mix is fixed by adding, not selling. A fund already held is reused when it's doing fine; otherwise the best fund on the list for that part.
 5. **Course of action:** numbered steps, e.g. build a liquid-fund safety cushion, pause new money into an over-weight part, too many funds in one part, weak funds to stop SIPs in (with the exit-load and tax reminder before moving money), ELSS lock-in, too much equity for a short goal.
+   - **🔗 What your funds actually own:** each pair of funds with its **overlap** (how much of the two funds' money sits in the same companies; 🔴 50%+ mostly the same, 🟡 30%+ some overlap, 🟢 different) and the biggest shared companies, plus **Where your money really goes**: the 10 biggest companies across all your funds in ₹ and % of the portfolio. Two funds sharing 50%+, or one company being 8%+ of your money through 2+ funds, also adds a step to the course of action. Example: SBI Large Cap and UTI Nifty 50 Index share about 52%, so owning both adds little spread. Holdings come from the fund houses' monthly disclosures via Capital Friends' open data (CC BY 4.0, credited under the table; `mf_holdings.py`, cached 24 hours). Funds it doesn't cover are listed.
 6. **🤖 AI review** (button): the LLM explains the check-up in plain words. It is given only the numbers and plan above and told not to name other funds or promise returns; it doesn't change the plan.
 
 **The rules** (`mf_portfolio.py`):
@@ -533,7 +537,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time (when the switch is on) |
 | `FETCH_ATTEMPTS` (ta_engine.py) | 2 | Download tries per stock |
 | `RESULTS_WARN_DAYS` / `SECTOR_CROWD_MIN` (app.py) | 7 / 4 | Heads-up: results within 7 days; 4+ stocks in one sector |
-| `MUTUAL_FUNDS` | 28 funds | Funds whose exit loads were checked by hand (AMFI scheme code, name, exit-load tiers); also the fallback fund list if AMFI can't be reached |
+| `MUTUAL_FUNDS` | 64 funds | Funds whose exit loads were checked by hand (AMFI scheme code, name, exit-load tiers); also the fallback fund list if AMFI can't be reached |
 | `MF_TYPICAL_EXIT_LOAD` | 1% within 1 year; nil for Nifty 50 index; SEBI liquid tiers | Exit load assumed for funds not checked by hand (shown as "typical") |
 | `MF_UNIVERSE_CACHE_TTL` | 24 h | How long AMFI's fund list is cached |
 | `MIN_SIZE_CR` / `MIN_SIZE_CR_LIQUID` (mf_portfolio.py) | ₹1,000 Cr / ₹5,000 Cr | Smallest fund the Portfolio Analyzer recommends or uses as "best in category" |
@@ -557,6 +561,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
 | `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
 | `mf_portfolio.py` | Portfolio Analyzer rules: mix vs target, weak/costly fund checks, next-investment split, course of action, and the text summary sent to the AI |
+| `mf_holdings.py` | What each fund owns (Capital Friends' monthly disclosure data), the overlap between fund pairs, the look-through to companies, and the overlap warnings for the course of action |
 | `mutual_funds.py` | Mutual Funds tab data: the full fund list from AMFI, NAVs, expense ratios, fund size, return windows, the in-process cache and background warm-up, and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
 | `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
@@ -578,7 +583,9 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
 - **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
 - **Portfolio Analyzer** recommends only established funds (₹1,000 Cr+, ₹5,000 Cr+ for liquid, with a 5-year record where the category has enough such funds). It judges funds on past returns, which can change, and doesn't know about tax, the person's other savings, or when each unit was bought (so exit loads on moving money are a reminder, not a calculation).
-- **Mutual fund exit loads:** only 28 popular funds were checked by hand; the rest show a typical value for their category, which can be wrong for a particular fund. The hand-checked ones can also go stale; re-check them now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—". A few new funds have no expense ratio or size in Kuvera's data, so they sort last.
+- **"Why it dropped"** is the LLM's reading of recent headlines and price numbers. Yahoo's news can be thin or down, in which case it says "No clear company news". Treat it as a hint, not a fact.
+- **Fund overlap** uses last month's disclosed holdings, so it lags real portfolios by a few weeks.
+- **Mutual fund exit loads:** only 64 of the biggest funds were checked by hand; the rest show a typical value for their category, which can be wrong for a particular fund. The hand-checked ones can also go stale; re-check them now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—". A few new funds have no expense ratio or size in Kuvera's data, so they sort last.
 - **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.
 
 ---

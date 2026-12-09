@@ -248,6 +248,16 @@ def init_db():
                     updated_at TEXT NOT NULL
                 )
             """)
+            # Mutual Funds / Portfolio Analyzer tabs: the last downloaded
+            # table for each fund category (JSON), so the tabs open
+            # instantly. fetched_at = Unix time of the download.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS mf_category_data (
+                    category TEXT PRIMARY KEY,
+                    data_json TEXT NOT NULL,
+                    fetched_at REAL NOT NULL
+                )
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS custom_analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -921,6 +931,24 @@ def remove_from_watchlist(user_email, ticker):
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to remove {ticker} from watchlist for {user_email}: {e}")
         raise
+
+
+def get_mf_category(category):
+    """(data_json, fetched_at) for a saved fund category, or None."""
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT data_json, fetched_at FROM mf_category_data WHERE category = ?",
+                               (category,)).fetchone()
+        return (row["data_json"], row["fetched_at"]) if row else None
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to read saved fund data for {category}: {e}")
+        return None
+
+
+def save_mf_category(category, data_json, fetched_at):
+    with get_connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO mf_category_data (category, data_json, fetched_at) VALUES (?, ?, ?)",
+                     (category, data_json, fetched_at))
 
 
 def get_mf_portfolio(user_email):

@@ -373,6 +373,56 @@ def get_portfolio_review(summary):
         return f"{_llm_error_message(e)} The rule-based check-up above still applies."
 
 
+DROP_EXPLAINER_SYSTEM_PROMPT = (
+    "You explain, in one short plain-English line per stock, why an Indian stock (NSE) has fallen "
+    "recently, using only the price numbers and news headlines you are given. You separate company "
+    "news from a sector-wide or market-wide fall, and you say plainly when the headlines don't "
+    "explain the drop. You never invent events, figures or results."
+)
+
+
+def get_drop_reasons(stocks):
+    """
+    One line per shortlisted stock on why it has fallen ("📰 Why it dropped").
+    stocks: list of dicts with ticker, sector, close, below_90d_high_pct,
+    below_52w_high_pct, sector_trend_pct (10-day, %). Fetches each stock's
+    recent headlines, asks the LLM once for all of them and returns
+    {ticker: line}. Empty dict if the LLM isn't configured or fails -
+    information only, never part of the score.
+    """
+    import json
+    import re
+
+    if not stocks or not config.LLM_API_KEY or config.LLM_API_KEY == "your_llm_api_key_here":
+        return {}
+    tickers = [s["ticker"] for s in stocks]
+    news = _format_news(tickers)
+    facts = "\n".join(
+        f"{s['ticker']} ({s['sector']}): close Rs {s['close']:,.2f}, {s['below_90d_high_pct']:.1f}% below its "
+        f"90-day high, {s['below_52w_high_pct']:.1f}% below its 52-week high; its sector moved "
+        f"{s['sector_trend_pct']:+.1f}% over 10 days"
+        for s in stocks)
+    prompt = (
+        "These NSE stocks have dipped. For each one, write ONE line (max 25 words) on the most likely "
+        "reason for the fall, judged only from the numbers and headlines below:\n"
+        "- company-specific news (results, guidance, downgrade, regulation, deal...), or\n"
+        "- the whole sector falling (sector move clearly negative), or\n"
+        "- the broad market / no clear reason (say 'No clear company news - ...').\n"
+        "Plain words, no jargon, no advice to buy or sell.\n\n"
+        f"Price facts:\n{facts}\n\nRecent headlines:\n{news}\n\n"
+        'Answer with ONLY a JSON object mapping each ticker exactly as given to its line, e.g. '
+        '{"ABC.NS": "Fell after weak quarterly results and a margin warning."}'
+    )
+    try:
+        raw = _call_llm(prompt, DROP_EXPLAINER_SYSTEM_PROMPT)
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+        return {t: str(v).strip() for t, v in data.items() if t in tickers and str(v).strip()}
+    except (requests.exceptions.RequestException, KeyError, IndexError, ValueError) as e:
+        print(f"[ai_analyst] drop reasons unavailable: {_llm_error_message(e)}")
+        return {}
+
+
 def _format_sector_trends(sector_trend_df):
     """One line per sector: 'Sector: +x.xx% (1W), +y.yy% (1M)', strongest week first."""
     lines = []

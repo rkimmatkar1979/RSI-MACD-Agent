@@ -1011,39 +1011,19 @@ def _load_shadow_report():
         return pd.DataFrame(), pd.DataFrame()
 
 
-VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict card judges anything
-VERDICT_GOAL_TRADES = 100
-DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
-
-
-def _verdict_numbers(detail):
-    """Per-variant finished-trade stats for the ML tab verdict card (from ml.shadow_picks.evaluate's detail)."""
-    out = {}
-    if detail is None or detail.empty or not {"variant", "window_done", "net_ret"} <= set(detail.columns):
-        detail = pd.DataFrame(columns=["variant", "window_done", "net_ret"])
-    for v in ("live", "blend_70", "blend_50"):
-        g = detail[(detail["variant"] == v) & (detail["window_done"] == True)]  # noqa: E712 (NaN-safe)
-        n = len(g)
-        deep = int((g["net_ret"] < DEEP_LOSS).sum()) if n else 0
-        out[v] = {"n": n,
-                  "rs_per_100": float(g["net_ret"].mean() * 1e6) if n else None,
-                  "deep": deep,
-                  "deep_per_100": deep / n * 100 if n else None}
-    return out
-
-
 def _render_ml_verdict_card(detail):
     """Top-of-tab scoreboard: does 70/30 or 50/50 beat Live on BOTH money and fewer deep losers?"""
-    names = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50"}
-    nums = _verdict_numbers(detail)
-    resolved = min(x["n"] for x in nums.values())
+    from ml.shadow_picks import (VERDICT_GOAL_TRADES, VERDICT_MIN_TRADES, VERDICT_NAMES,
+                                 verdict_numbers, verdict_text)
+    nums = verdict_numbers(detail)
+    resolved, verdict = verdict_text(nums)
     with st.container(border=True):
         st.markdown("#### 🏁 Verdict: live score vs live + ML")
         st.markdown(f"**Completed Trades: {resolved} / {VERDICT_GOAL_TRADES}** "
                     "(full 63-trading-day window passed; one scan a week; counted per list)")
         st.progress(min(resolved / VERDICT_GOAL_TRADES, 1.0))
         cols = st.columns(3)
-        for col, (v, label) in zip(cols, names.items()):
+        for col, (v, label) in zip(cols, VERDICT_NAMES.items()):
             x = nums[v]
             with col:
                 st.markdown(f"**{label}**")
@@ -1053,20 +1033,11 @@ def _render_ml_verdict_card(detail):
                           f"{x['deep']}" + (f"  ({x['deep_per_100']:.1f} per 100)" if x["n"] else ""))
                 st.caption(f"{x['n']} finished trades")
         if resolved < VERDICT_MIN_TRADES:
-            st.info(f"⏳ Collecting data (need {VERDICT_MIN_TRADES}+ finished trades). "
-                    "A trade finishes 63 trading days (about 3 months) after its scan.")
-            return
-        live = nums["live"]
-        winners = [names[v] for v in ("blend_70", "blend_50")
-                   if nums[v]["rs_per_100"] > live["rs_per_100"]
-                   and nums[v]["deep_per_100"] < live["deep_per_100"]]
-        if winners:
-            st.success(f"✅ {' and '.join(winners)} beat{'s' if len(winners) == 1 else ''} the live score on BOTH "
-                       "net profit and fewer deep losers. Worth considering — but still check it holds "
-                       "as more trades finish.")
+            st.info(verdict)
+        elif verdict.startswith("✅"):
+            st.success(verdict)
         else:
-            st.warning("❌ Neither blend beats the live score on BOTH net profit and fewer deep losers. "
-                       "Keep using the live score alone.")
+            st.warning(verdict)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -1611,6 +1582,130 @@ def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
 # ---------------------------------------------------------------------------
 # Tab 1: Shortlist table
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Heads-up warnings before buying - information only, never change a score.
+# ---------------------------------------------------------------------------
+RESULTS_WARN_DAYS = 7       # flag quarterly results due within this many days
+RESULTS_JUST_OUT_DAYS = 2   # ...or announced this recently
+SECTOR_CROWD_MIN = 4        # note when this many shortlisted stocks share a sector
+NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_results_dates(tickers):
+    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
+    from concurrent.futures import ThreadPoolExecutor
+    import yfinance as yf
+
+    def one(t):
+        try:
+            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
+            return t, (pd.Timestamp(min(dates)).date() if dates else None)
+        except Exception:
+            return t, None
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, tickers))
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_nse_bands():
+    """{SYMBOL: (band, remarks)} from NSE's public price-band list - cached 12h; {} if unreachable."""
+    import requests
+    try:
+        r = requests.get(NSE_BANDS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        r.raise_for_status()
+        df = pd.read_csv(io.StringIO(r.text))
+        df.columns = [c.strip() for c in df.columns]
+        df = df[df["Series"].astype(str).str.strip().isin(["EQ", "BE"])]
+        return {str(row["Symbol"]).strip(): (str(row["Band"]).strip(), str(row["Remarks"]).strip())
+                for _, row in df.iterrows()}
+    except Exception as e:
+        print(f"[app] NSE price-band list unavailable: {e}")
+        return {}
+
+
+def _heads_up(signals):
+    """
+    {ticker: [(short_tag, full_sentence), ...]} - results due soon, NSE
+    surveillance / tight price limit, or a stock that hit its price limit
+    on its last move. Empty list = nothing to flag.
+    """
+    tickers = tuple(sorted(signals["ticker"]))
+    results = _load_results_dates(tickers)
+    bands = _load_nse_bands()
+    today = pd.Timestamp.now(tz=config.MARKET_TIMEZONE).date()
+    out = {}
+    for _, r in signals.iterrows():
+        t, flags = r["ticker"], []
+        rd = results.get(t)
+        if rd is not None:
+            days = (rd - today).days
+            if 0 <= days <= RESULTS_WARN_DAYS:
+                when = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
+                flags.append((f"📅 {days}d", f"Quarterly results {when} ({rd:%d %b}) - the price can jump "
+                                             "either way on the day."))
+            elif -RESULTS_JUST_OUT_DAYS <= days < 0:
+                flags.append(("📅 out", f"Quarterly results just came out ({rd:%d %b}) - the dip may be "
+                                        "the market reacting to them."))
+        band, remarks = bands.get(t.replace(".NS", ""), ("", "-"))
+        if remarks not in ("", "-", "nan"):
+            flags.append(("🛑 NSE", f"Under NSE surveillance ({remarks}) - extra trading restrictions."))
+        try:
+            band_pct = float(band)
+        except ValueError:
+            band_pct = None   # "No Band" (F&O stocks) - no fixed daily price limit
+        if band_pct is not None:
+            if band_pct <= 5:
+                flags.append(("🔒 band", f"Tight {band_pct:g}% daily price limit - can get stuck and be hard "
+                                         "to sell quickly."))
+            prev = r.get("prev_session_close")
+            if prev and prev == prev and r["close"]:
+                move = abs(r["close"] / prev - 1) * 100
+                if move >= band_pct - 0.5:
+                    flags.append(("🔒 limit", f"Moved {move:.1f}% on the last session - at its {band_pct:g}% "
+                                              "price limit, so orders may not fill."))
+        out[t] = flags
+    return out
+
+
+def _sector_crowding_note(signals):
+    """Plain note when SECTOR_CROWD_MIN+ of the shortlisted stocks share one sector (None otherwise)."""
+    stocks = signals[~signals["ticker"].isin(config.GOLD_SILVER_TICKERS)]
+    counts = stocks["sector"].value_counts()
+    crowded = counts[counts >= SECTOR_CROWD_MIN]
+    if crowded.empty:
+        return None
+    parts = ", ".join(f"{n} of {len(stocks)} are {sec}" for sec, n in crowded.items())
+    return (f"Heads-up: {parts} - one bad day for that sector would hit all of them together. "
+            "Consider not buying every one.")
+
+
+@st.cache_resource(show_spinner=False)
+def _prefetch_company_basics(scan_key, tickers):
+    """
+    Warms the company-basics cache for the shortlist on a background thread,
+    once per scan per server process, so the Company Basics panel opens
+    instantly instead of waiting on Yahoo/screener.in at click time.
+    """
+    import threading
+    from streamlit.runtime.scriptrunner import add_script_run_ctx
+
+    def work():
+        for t in tickers:
+            if t in config.GOLD_SILVER_TICKERS:
+                continue
+            try:
+                fundamentals.get_company_basics(t)
+            except Exception:
+                pass
+
+    th = threading.Thread(target=work, daemon=True)
+    add_script_run_ctx(th)
+    th.start()
+    return True
+
+
 GTT_TARGET_MULT = 1.085   # +8.5% GTT sell target shown on the Shortlist (display only)
 REVIEW_AFTER_DAYS = 90    # ~63 trading sessions, in calendar days
 
@@ -1638,7 +1733,7 @@ def _stat_tiles(tiles):
     )
 
 
-def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
+def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=()):
     """
     Selected-stock summary on the Shortlist: header + pin, the stock's ML
     70/30 numbers, a quick execution strip (close / GTT target / review
@@ -1685,6 +1780,9 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist):
         st.caption("ML 70/30: not ranked — the stock isn't at least 5% below its 90-day high.")
     else:
         st.caption("ML 70/30: not available for this scan.")
+
+    if flags:
+        st.warning("**Before buying:**\n" + "\n".join(f"- {text}" for _, text in flags))
 
     # --- Quick execution strip ------------------------------------------------
     _close = float(sel_row["close"])
@@ -1871,6 +1969,11 @@ with tab_shortlist:
             display_df.insert(0, "Combined #", display_df["Ticker"].map(lambda t: _ml_info[t]["label"]))
             display_df.insert(display_df.columns.get_loc("Price") + 1, "+8.5% Target",
                               (display_df["Price"] * GTT_TARGET_MULT).round(2))
+            # Heads-up: results due, NSE surveillance / price limits (info only).
+            _flags = _heads_up(signals_df)
+            display_df.insert(display_df.columns.get_loc("Ticker") + 1, "Heads-up",
+                              display_df["Ticker"].map(lambda t: " ".join(tag for tag, _ in _flags.get(t, []))))
+            _prefetch_company_basics(str(scan_date), tuple(signals_df["ticker"]))
 
             # Row order: pinned stocks first, then by combined position
             # (best first); stocks with no combined position (not in a dip,
@@ -1891,7 +1994,7 @@ with tab_shortlist:
             # remaining columns are still available via the checkbox below, and
             # always shown in the per-row detail panel when a row is clicked.
             compact_columns = [
-                "Combined #", "Ticker", "Sector", "Score", "Price", "+8.5% Target", "RSI",
+                "Combined #", "Ticker", "Heads-up", "Sector", "Score", "Price", "+8.5% Target", "RSI",
                 "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %",
             ]
             _filter_col1, _filter_col2 = st.columns([2, 1])
@@ -1929,6 +2032,10 @@ with tab_shortlist:
                 )
             table_df = display_df if show_all_cols else display_df[compact_columns]
 
+            _crowd = _sector_crowding_note(signals_df)
+            if _crowd:
+                st.caption(f"⚖️ {_crowd}")
+
             if split_view and not card_view:
                 _table_area, _detail_area = st.columns([3, 2], gap="medium")
             else:
@@ -1946,6 +2053,7 @@ with tab_shortlist:
                                 f"{_card_pin}**{_t.replace('.NS', '')}** · Score **{_score_by_ticker[_t]:.0f}**/100"
                                 f" · Combined **{_ml_info[_t]['label']}**  \n"
                                 f"Close ₹{crow['Price']:,.2f} → Target ₹{crow['+8.5% Target']:,.2f}"
+                                + (f"  \n⚠️ {crow['Heads-up']}" if crow["Heads-up"] else "")
                             )
                             if st.button("Details", key=f"card_details_{_t}", use_container_width=True):
                                 st.session_state["_card_selected_ticker"] = _t
@@ -2000,7 +2108,8 @@ with tab_shortlist:
                     if card_view:
                         st.caption("Tap **Details** on a card to see that stock here.")
                 else:
-                    _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist)
+                    _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist,
+                                            flags=_flags.get(sel_ticker, []))
 
             # Split view: company basics fill the space under the table (left),
             # next to the stock summary (right). Other layouts show them
@@ -2079,6 +2188,10 @@ with tab_shortlist:
                     "the top; stocks with no combined position come last, by live score. This only changes "
                     "the order — which stocks are on the shortlist is still decided by the live score.\n\n"
                     "**Score** — today's live score out of 100.\n\n"
+                    f"**Heads-up** — things to check before buying (information only, scores unchanged): "
+                    f"📅 4d = quarterly results in 4 days (📅 out = just announced); 🛑 NSE = under NSE "
+                    f"surveillance; 🔒 band = tight daily price limit (5% or less); 🔒 limit = hit its "
+                    f"price limit on the last session. Click the stock for the full sentence.\n\n"
                     f"**RSI** — 🟩 green when oversold (≤ {config.RSI_OVERSOLD}, possible bullish reversal), "
                     f"🟥 red when overbought (≥ {config.RSI_OVERBOUGHT}, possible bearish reversal).\n\n"
                     "**MACD-Signal Diff (dir)** — positive = MACD above Signal line (bullish), negative = below (bearish). "

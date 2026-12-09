@@ -564,7 +564,10 @@ def analyze_ticker(ticker):
 
         return {
             "ticker": ticker,
-            "sector": config.SECTOR_MAP.get(ticker, "Other"),
+            # Gold/Silver aren't in SECTOR_MAP; label them instead of "Other"
+            # (same two tickers either way, so sector averages are unchanged).
+            "sector": ("Gold & Silver" if ticker in config.GOLD_SILVER_TICKERS
+                       else config.SECTOR_MAP.get(ticker, "Other")),
             "close": close,
             "rsi": float(latest["RSI"]),
             "rsi_direction": rsi_direction,

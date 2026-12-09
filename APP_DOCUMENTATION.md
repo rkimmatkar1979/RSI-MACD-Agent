@@ -15,11 +15,12 @@
 5. [The scoring formula (out of 100)](#5-the-scoring-formula-out-of-100)
 6. [How the top 15 shortlist is made](#6-how-the-top-15-shortlist-is-made)
 7. [The app's screens (tabs) and features](#7-the-apps-screens-tabs-and-features)
+    - [7B. Hands-free running (GitHub Actions)](#7b-hands-free-running-github-actions)
 8. [Current KPIs: how well the method performs](#8-current-kpis-how-well-the-method-performs)
 9. [How the KPIs were measured](#9-how-the-kpis-were-measured)
 10. [What has already been tested (don't re-suggest these)](#10-what-has-already-been-tested-dont-re-suggest-these)
     - [10B. ML and combined-score tests](#10b-ml-and-combined-score-tests-december-2026)
-    - [10C. Current state](#10c-current-state-8-december-2026)
+    - [10C. Current state](#10c-current-state-9-december-2026)
 11. [Settings reference](#11-settings-reference)
 12. [Files and code map](#12-files-and-code-map)
 13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
@@ -92,10 +93,13 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 
 ## 4. How a scan works, step by step
 
-A scan runs in one of three ways:
-- **automatically**, the first time anyone opens the app on a trading day;
+A scan runs in one of four ways. **Automatic scans are currently switched OFF** (`DAILY_AUTO_SCAN = False` in `config.py`): the owner scans by hand. Set it to `True` to turn the first two back on.
+- **scheduled, every weekday at about 16:30 IST**, by a GitHub Actions job (`.github/workflows/daily-scan.yml` → `python daily_job.py scan`). Nobody needs to open the app. See section 7B.
+- **as a fallback**, when someone opens the app after 18:00 IST on a trading day and no scan exists for that date yet. It never auto-scans during market hours, so a morning visit can't save an intraday scan in place of the closing one.
 - **by hand**, with the **🔍 Run Full Scan Now** button in the sidebar;
 - **from the command line**, with `python scheduler.py`.
+
+Only one scan runs at a time: a 2-minute lock file stops a double page refresh from starting two automatic scans, and a second scan request while one is running is refused. Each stock's download is tried twice with a short pause, and one stock failing never stops the scan.
 
 The steps:
 
@@ -212,24 +216,37 @@ In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highe
 Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the Nifty 50's 5-day move (threshold 0.5%) and how many sectors are moving the same way.
 
 ### 📋 Shortlist tab (main screen, everyone sees it)
-- **Shortlist table** of the top 15 plus Gold and Silver: score, RSI, MACD, Fib level, swing and sector, with plain-word reasons for each.
-- **Score breakdown chart:** how each stock's points split across the five checks.
-- **Score explanation box:** shows the formula from section 5.
-- **Sector outlook:** each sector's last week vs last month, plus an AI "sector rotation" view.
-- **Sector heatmap:** the 10-day sector trend for the shortlisted stocks.
+Laid out for quick daily use, including on a phone. Top to bottom:
+
+1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
+2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
+   - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
+3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
+   - **Combined #**, the first column: the stock's position on the combined score (70% live + 30% ML-2 rank). `✅ #3` means inside the combined top 15, `#23` outside it, `— no dip` not ranked by ML-2 (less than 5% below its 90-day high), `⏳` still computing.
+   - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
+   - **Score** (today's live score), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
+   - **Row order:** pinned ⭐ stocks first, then by Combined #. Stocks with no combined position come last, by live score. **This only changes the order. Which 15 stocks are on the shortlist is still decided by the live score alone.**
+4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
+   - Header `<Ticker> (<Sector>) — Live Score <X>/100`, the ☆ Pin button, and the stock's combined score, ML rank and whether it's in the combined top 15.
+   - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
+   - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
+   - Nearest Fib, 52W High, Vol vs 20D Avg, Buy % / Sell %, Sector Trend (10D), then the plain-word reasons.
+5. **Company basics** for the selected stock: 8 key numbers (market cap, P/E, P/B, EPS, ROE, debt/equity, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
+6. **Chart analysis**, full page width: a 3-month candle chart with volume, RSI, MACD and Fibonacci levels.
+7. **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
+8. **🧪 Combined picks (being tested, not proven):** the top 15 a 70/30 combined score would pick, marked ✅ if also on the Shortlist. **Read-only** (see section 10B).
+9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
+10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
+
+- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
-- **Card view** for small screens, and a **sector filter**.
-- **🧪 Combined picks (being tested, not proven):** a box under the table showing the top 15 a combined score would pick: **70% live score + 30% ML-2 rank**. Each stock is marked **✅ Yes** if it's also on the Shortlist or **🆕 Only here** if not, and Shortlist stocks missing from the combined list are named. It is **read-only** and doesn't change the Shortlist (see section 10B).
-- **Compare stocks** side by side.
-- **Chart analysis:** a 3-month candle chart with volume, MACD and Fibonacci levels, plus the AI's target and stop-loss lines.
-- **Company basics:** promoter holding, revenue and profit trend.
-- **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
-- **Excel export:** shortlist, sector trends and AI text in one file.
+- **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
 
 ### 🎯 Custom Analysis tab (admins, or everyone when login is off)
 Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
 
 ### 🤖 ML Predictions tab (experimental, admins only)
+- **🏁 Verdict card at the top**, from the live shadow-tracking log: Completed Trades out of 100, and for Live, 70/30 and 50/50 the net profit per 100 trades of ₹10,000 and the number of **deep losers** (finished more than 15% down). Until 75 trades have finished it says "⏳ Collecting data". After that it says whether 70/30 or 50/50 beats Live on **both** profit and fewer deep losers.
 - A separate machine-learning model that predicts each stock's chance of rising.
 - It is **not part of the score** and doesn't affect the shortlist.
 - It has a live paper-trading log to check whether its predictions come true.
@@ -245,6 +262,17 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - **The Shortlist is not affected.** The 70/30 list is shown read-only in the Shortlist tab's "Combined picks" box.
 - **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
 - Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
+
+### 7B. Hands-free running (GitHub Actions)
+Three scheduled jobs in `.github/workflows/`, all running `daily_job.py`. The daily scan only runs on its schedule when `DAILY_AUTO_SCAN = True` in `config.py` (currently **False**); its "Run workflow" button always works. The backup and verdict jobs aren't affected by the switch. A job that finds a problem fails, and GitHub emails the repository owner about the failed run.
+
+| Job | When | What it does |
+|---|---|---|
+| **Daily scan** (`daily-scan.yml`) | Mon–Fri, about 16:30 IST | Runs the full scan, exactly like "Run Full Scan Now", and waits for the ML tracking to finish. **Fails (→ email)** if fewer than 245 of 252 stocks load, ML-2 doesn't finish, or the shortlist is empty. The run's page shows today's top 15 with close, +8.5% target and Combined #. Can also be started by hand ("Run workflow"). |
+| **Weekly backup** (`weekly-backup.yml`) | Sunday 09:00 IST | Copies the trading-data tables (scans, signals, sector trends, AI text, ML predictions, shadow tracking) to CSV files, kept 90 days. Download from the run's page under "Artifacts". Tables with email addresses (logins, usage events, watchlists, custom analyses) are left out, because the repository is public. |
+| **Monthly ML verdict** (`monthly-verdict.yml`) | 1st of the month | Posts the verdict-card numbers as a new GitHub issue, which GitHub emails to you. |
+
+**Needs, in GitHub → Settings → Secrets and variables → Actions:** `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (required: the jobs refuse to run without the cloud database, since a local file would vanish after the run), plus `LLM_API_KEY`, `LLM_API_URL` and `LLM_MODEL` for the AI write-ups (optional). The online app must use the same Turso database to see the results.
 
 ### 👑 Admin tab (admin emails only)
 Manage which Google accounts can use the app (default limit: 10 users).
@@ -426,14 +454,15 @@ Percentile scoring (rule-based) over the whole backtest:
 
 ---
 
-## 10C. Current state (8 December 2026)
+## 10C. Current state (9 December 2026)
 
 | Item | Status |
 |---|---|
 | Live score | Current weights (MACD 30 / Swing 30 / RSI 25 / Fib 10 / Sector 5) **with the Fib direction fix**. Top 15 + Gold/Silver. Unchanged by ML. |
 | Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
 | Combined picks box | Shortlist tab, read-only: Live 70% + ML-2 30% top 15 next to the Shortlist |
-| Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan; results in the ML tab |
+| Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
+| Running | Automatic daily scans **switched off** (`DAILY_AUTO_SCAN = False`); the owner scans by hand. Weekly backup and monthly verdict run via GitHub Actions (section 7B) |
 | Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile on the "finished" columns. Switch the Shortlist only if a combined version is clearly ahead. |
 
 ---
@@ -465,7 +494,12 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SCAN_UNIVERSE` | Nifty 100 + Midcap 150 + Gold/Silver | Everything scanned |
 | `LLM_API_URL` / `LLM_MODEL` | Groq / `openai/gpt-oss-120b` | AI provider |
 | `AUTH_ENABLED`, `AUTH_MAX_USERS`, `AUTH_ADMIN_EMAILS` | from secrets | Login and access |
-| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | from secrets | Cloud database (optional) |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | from secrets | Cloud database (required for the scheduled jobs and for data to survive app restarts) |
+| `SCAN_LOCK_TTL_SECONDS` (scheduler.py) | 120 | How long the auto-scan lock blocks a duplicate scan |
+| `DAILY_AUTO_SCAN` | False | Master switch for automatic scans (scheduled GitHub scan + evening page-load scan). False = scan by hand only |
+| `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time (when the switch is on) |
+| `FETCH_ATTEMPTS` (ta_engine.py) | 2 | Download tries per stock |
+| `RESULTS_WARN_DAYS` / `SECTOR_CROWD_MIN` (app.py) | 7 / 4 | Heads-up: results within 7 days; 4+ stocks in one sector |
 
 ---
 
@@ -480,7 +514,10 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ai_analyst.py` | Builds the LLM prompt and gets the entry/stop-loss/target write-ups |
 | `fundamentals.py` | Company basics from yfinance and screener.in |
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
-| `scheduler.py` | Runs the full pipeline (scan → score → AI → save) and the "auto-scan once per trading day" check |
+| `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
+| `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
+| `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
+| `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
 | `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile top 15s after each scan and checks their outcomes |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
@@ -498,6 +535,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **The stock lists need manual updates** when NSE rebalances its indexes (twice a year).
 - **Price data depends on Yahoo Finance**, which sometimes drops tickers after corporate actions (for example TATAMOTORS.NS no longer returns data).
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
+- **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
+- **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.
 
 ---
 

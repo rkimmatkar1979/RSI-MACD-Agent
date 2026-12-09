@@ -305,6 +305,45 @@ def evaluate(picks=None):
 _run_lock = threading.Lock()
 
 
+VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict judges anything
+VERDICT_GOAL_TRADES = 100
+DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
+VERDICT_NAMES = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50"}
+
+
+def verdict_numbers(detail):
+    """Per-variant finished-trade stats (from evaluate()'s detail) for the verdict card / monthly report."""
+    out = {}
+    if detail is None or detail.empty or not {"variant", "window_done", "net_ret"} <= set(detail.columns):
+        detail = pd.DataFrame(columns=["variant", "window_done", "net_ret"])
+    for v in VERDICT_NAMES:
+        g = detail[(detail["variant"] == v) & (detail["window_done"] == True)]  # noqa: E712 (NaN-safe)
+        n = len(g)
+        deep = int((g["net_ret"] < DEEP_LOSS).sum()) if n else 0
+        out[v] = {"n": n,
+                  "rs_per_100": float(g["net_ret"].mean() * 1e6) if n else None,
+                  "deep": deep,
+                  "deep_per_100": deep / n * 100 if n else None}
+    return out
+
+
+def verdict_text(nums):
+    """(resolved_count, plain-language verdict) for verdict_numbers() output."""
+    resolved = min(x["n"] for x in nums.values())
+    if resolved < VERDICT_MIN_TRADES:
+        return resolved, (f"⏳ Collecting data (need {VERDICT_MIN_TRADES}+ finished trades). "
+                          "A trade finishes 63 trading days (about 3 months) after its scan.")
+    live = nums["live"]
+    winners = [VERDICT_NAMES[v] for v in ("blend_70", "blend_50")
+               if nums[v]["rs_per_100"] > live["rs_per_100"] and nums[v]["deep_per_100"] < live["deep_per_100"]]
+    if winners:
+        return resolved, (f"✅ {' and '.join(winners)} beat{'s' if len(winners) == 1 else ''} the live score on "
+                          "BOTH net profit and fewer deep losers. Worth considering - but check it holds as "
+                          "more trades finish.")
+    return resolved, ("❌ Neither blend beats the live score on BOTH net profit and fewer deep losers. "
+                      "Keep using the live score alone.")
+
+
 def _safe_log(**kwargs):
     if not _run_lock.acquire(blocking=False):
         print("[shadow_picks] a run is already in progress - skipped")

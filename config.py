@@ -241,6 +241,17 @@ TURSO_DATABASE_URL = _get_setting("TURSO_DATABASE_URL", "")
 TURSO_AUTH_TOKEN = _get_setting("TURSO_AUTH_TOKEN", "")
 
 # ---------------------------------------------------------------------------
+# Daily automatic scan - master switch
+# ---------------------------------------------------------------------------
+# True  = the scheduled GitHub Actions scan runs every weekday ~16:30 IST,
+#         and opening the app after 18:00 IST starts a scan if none ran today.
+# False = no automatic scans at all: scan with "Run Full Scan Now" (or the
+#         Daily scan workflow's "Run workflow" button) whenever you want.
+# Keep this a plain True/False - the GitHub workflow reads it straight from
+# this file.
+DAILY_AUTO_SCAN = False
+
+# ---------------------------------------------------------------------------
 # Authentication  (Admin Tab)
 # ---------------------------------------------------------------------------
 # Master switch for Google OAuth (requires Authlib + .streamlit/secrets.toml).

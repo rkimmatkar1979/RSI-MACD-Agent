@@ -573,3 +573,79 @@ SECTOR_MAP = {
     "MEESHO.NS": "Consumer Services",
     "VAML.NS": "Metals & Mining",
 }
+
+# ---------------------------------------------------------------------------
+# Mutual Funds Tab
+# ---------------------------------------------------------------------------
+# Curated Direct-Plan / Growth-option funds per category, compared on
+# returns (computed live from AMFI NAV history via api.mfapi.in), expense
+# ratio (live, via the mf.captnemo.in mirror of Kuvera's fund data) and
+# exit load (NOT available from any free API - hand-maintained below).
+#
+# Exit load format: list of (max_holding_days, load_pct) tiers, checked in
+# order - the first tier whose max_holding_days >= the holding period
+# applies; beyond the last tier the load is nil. [] means no exit load.
+# Several funds waive the load on the first 10% of units each year; that
+# free allowance is ignored here (the calculator is conservative).
+#
+# EXIT LOADS LAST CHECKED: Dec 2026 (AMC pages / factsheets / distributors).
+# AMCs change these - re-verify against each scheme's SID/KIM periodically.
+MF_EXIT_LOADS_CHECKED = "Dec 2026"
+
+# SEBI-mandated uniform graded exit load for every liquid fund:
+# day 1 0.0070%, day 2 0.0065%, ... day 6 0.0045%, day 7 onwards nil.
+LIQUID_FUND_EXIT_LOAD = [
+    (1, 0.0070), (2, 0.0065), (3, 0.0060), (4, 0.0055), (5, 0.0050), (6, 0.0045),
+]
+_EQ_1Y = [(365, 1.0)]
+
+# Category -> list of funds. "code" is the AMFI scheme code (api.mfapi.in).
+MUTUAL_FUNDS = {
+    "Large Cap": [
+        {"code": 120586, "name": "ICICI Prudential Large Cap Fund", "exit_load": [(30, 1.0)]},
+        {"code": 118632, "name": "Nippon India Large Cap Fund", "exit_load": [(7, 1.0)]},
+        {"code": 119018, "name": "HDFC Large Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 119598, "name": "SBI Large Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120465, "name": "Axis Large Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Flexi Cap": [
+        {"code": 122639, "name": "Parag Parikh Flexi Cap Fund", "exit_load": [(365, 2.0), (730, 1.0)]},
+        {"code": 118955, "name": "HDFC Flexi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120166, "name": "Kotak Flexi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120662, "name": "UTI Flexi Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Mid Cap": [
+        {"code": 118989, "name": "HDFC Mid Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 119775, "name": "Kotak Mid Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 118668, "name": "Nippon India Growth Mid Cap Fund", "exit_load": [(30, 1.0)]},
+    ],
+    "Small Cap": [
+        {"code": 118778, "name": "Nippon India Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 125497, "name": "SBI Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 125354, "name": "Axis Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120828, "name": "Quant Small Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Index (Nifty 50)": [
+        {"code": 120716, "name": "UTI Nifty 50 Index Fund", "exit_load": []},
+        {"code": 119063, "name": "HDFC Nifty 50 Index Fund", "exit_load": [(3, 0.25)]},
+        {"code": 120620, "name": "ICICI Prudential Nifty 50 Index Fund", "exit_load": []},
+    ],
+    "ELSS (Tax Saver)": [
+        # 3-year statutory lock-in per instalment instead of an exit load.
+        {"code": 135781, "name": "Mirae Asset ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 120847, "name": "Quant ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 119242, "name": "DSP ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 147481, "name": "Parag Parikh ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+    ],
+    "Liquid": [
+        {"code": 143269, "name": "Parag Parikh Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 119091, "name": "HDFC Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 119800, "name": "SBI Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 120197, "name": "ICICI Prudential Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 120389, "name": "Axis Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+    ],
+}
+LIQUID_CATEGORY = "Liquid"
+
+MF_NAV_CACHE_TTL = 6 * 3600        # NAVs publish once a day
+MF_DETAILS_CACHE_TTL = 24 * 3600   # expense ratios update monthly

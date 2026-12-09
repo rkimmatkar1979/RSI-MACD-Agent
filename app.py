@@ -690,12 +690,13 @@ if not _context_sector_trends.empty:
 selected_rows = []
 
 TAB_SHORTLIST = "📋 Shortlist"
+TAB_MF = "💰 Mutual Funds"
 TAB_CUSTOM = "🎯 Custom Analysis"
 TAB_ML = "🤖 ML Predictions"
 TAB_ANALYTICS = "📊 Analytics"
 TAB_ADMIN = "👑 Admin"
 _TAB_CONTAINER_KEYS = {
-    TAB_SHORTLIST: "shortlist",
+    TAB_SHORTLIST: "shortlist", TAB_MF: "mf",
     TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
 }
 
@@ -708,7 +709,7 @@ ANALYTICS_TAB_ENABLED = False
 # any deployed/production build until the model is actually validated.
 ML_PREDICTIONS_TAB_ENABLED = True
 
-tab_names = [TAB_SHORTLIST]
+tab_names = [TAB_SHORTLIST, TAB_MF]
 if can_use_admin_tools:
     tab_names.append(TAB_CUSTOM)
     if ML_PREDICTIONS_TAB_ENABLED:
@@ -764,6 +765,7 @@ st.markdown(
 )
 
 tab_shortlist = st.container(key="tab_shortlist")
+tab_mf = st.container(key="tab_mf")
 tab_custom = st.container(key="tab_custom") if can_use_admin_tools else None
 tab_ml = st.container(key="tab_ml") if (can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED) else None
 tab_analytics = st.container(key="tab_analytics") if ANALYTICS_TAB_ENABLED else None
@@ -2422,6 +2424,166 @@ setup on its own, it only adds a bit of conviction when it agrees with the
 stock's own signals.
             """
         )
+
+
+# ---------------------------------------------------------------------------
+# Mutual Funds tab: compare funds in a category (returns, expense ratio, exit
+# load) and a calculator for which one leaves you with the most money.
+# Separate from the stock screen - nothing here touches the stock scoring.
+# Data and maths live in mutual_funds.py; only loaded while this tab is open.
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=config.MF_NAV_CACHE_TTL, show_spinner="Loading fund data...")
+def _mf_category(category):
+    import mutual_funds
+    return mutual_funds.load_category(category)
+
+
+def _mf_best_style(df, higher_better, lower_better):
+    """Green-highlights the best value in each listed column."""
+    def col_style(col, best_is_max):
+        vals = pd.to_numeric(col, errors="coerce")
+        if vals.notna().sum() < 2:
+            return [""] * len(col)
+        best = vals.max() if best_is_max else vals.min()
+        return ["background-color: rgba(46,160,67,0.22); font-weight: 600" if v == best else "" for v in vals]
+
+    sty = df.style
+    for c in higher_better:
+        if c in df:
+            sty = sty.apply(lambda col: col_style(col, True), subset=[c])
+    for c in lower_better:
+        if c in df:
+            sty = sty.apply(lambda col: col_style(col, False), subset=[c])
+    return sty
+
+
+if active_tab == TAB_MF:
+    with tab_mf:
+        import mutual_funds
+
+        st.subheader("💰 Mutual Funds & Liquid Funds")
+        st.caption(
+            "Direct plan, growth option. Returns are worked out from the official daily NAVs "
+            "(AMFI, via mfapi.in), expense ratios come from Kuvera's data, and exit loads are "
+            f"entered by hand (last checked {config.MF_EXIT_LOADS_CHECKED}). Separate from the stock "
+            "screen - nothing here changes the Shortlist."
+        )
+
+        _mf_kind = st.segmented_control(
+            "Fund type", ["📈 Mutual funds", "💧 Liquid funds"], default="📈 Mutual funds",
+            key="mf_kind", label_visibility="collapsed",
+        ) or "📈 Mutual funds"
+        _is_liquid = _mf_kind.startswith("💧")
+        if _is_liquid:
+            _mf_cat = config.LIQUID_CATEGORY
+            st.caption(
+                "Liquid funds park money for days to months - very low risk, returns close to "
+                "short-term interest rates. All of them carry the same tiny SEBI exit load for the "
+                "first 6 days only."
+            )
+        else:
+            _equity_cats = [c for c in config.MUTUAL_FUNDS if c != config.LIQUID_CATEGORY]
+            _mf_cat = st.selectbox("Category", _equity_cats, key="mf_category")
+
+        _mf_df = _mf_category(_mf_cat)
+        _windows = mutual_funds.LIQUID_WINDOWS if _is_liquid else mutual_funds.EQUITY_WINDOWS
+        _ret_cols = [w[0] for w in _windows]
+
+        # --- Comparison table --------------------------------------------------
+        st.markdown(f"#### {_mf_cat}: side-by-side")
+        _view = _mf_df[["Fund"] + _ret_cols + ["Expense ratio %", "Exit load", "NAV date"]].copy()
+        _view = _view.rename(columns={c: f"{c} %" for c in _ret_cols})
+        _pct_cols = [f"{c} %" for c in _ret_cols]
+        _styled = _mf_best_style(_view, higher_better=_pct_cols, lower_better=["Expense ratio %"]).format(
+            {c: "{:.2f}" for c in _pct_cols + ["Expense ratio %"]}, na_rep="—")
+        st.dataframe(_styled, hide_index=True, use_container_width=True)
+        _long_col = "1Y %" if _is_liquid else ("5Y CAGR %" if _view["5Y CAGR %"].notna().any() else "3Y CAGR %")
+        _top = _view.dropna(subset=[_long_col]).sort_values(_long_col, ascending=False).head(1)
+        if not _top.empty:
+            st.caption(
+                f"🟩 green = best in that column. Best over the longest period shown ({_long_col.replace(' %', '')}): "
+                f"**{_top['Fund'].iloc[0]}** at {_top[_long_col].iloc[0]:.2f}% a year. "
+                + ("Liquid-fund short-period returns are scaled to a yearly rate, the usual way they're quoted. "
+                   if _is_liquid else "CAGR = average yearly growth. ")
+                + "Past returns already have the expense ratio taken out (it's charged inside the NAV)."
+            )
+        _er_dates = sorted({d for d in _mf_df.get("_er_date", pd.Series(dtype=object)).dropna()})
+        if _er_dates:
+            st.caption(f"Expense ratios as of {_er_dates[-1]}.")
+
+        # --- Calculator ----------------------------------------------------------
+        st.markdown("#### 🧮 Calculator: which fund leaves you with the most money?")
+        _c1, _c2, _c3 = st.columns(3)
+        with _c1:
+            _mode = st.radio("How you invest", ["Lump sum", "Monthly SIP"], horizontal=True, key="mf_mode",
+                             disabled=_is_liquid) if not _is_liquid else "Lump sum"
+            if _is_liquid:
+                st.caption("Liquid funds: one-time amount.")
+        _sip = _mode == "Monthly SIP"
+        with _c2:
+            _amount = st.number_input(
+                "Monthly amount (₹)" if _sip else "Amount (₹)", min_value=500,
+                value=10000 if _sip else (100000 if not _is_liquid else 200000), step=500, key=f"mf_amount_{_sip}",
+            )
+        with _c3:
+            if _is_liquid:
+                _days = int(st.number_input("Keep it for (days)", min_value=1, max_value=730, value=30, key="mf_days_liq"))
+                _months = None
+            elif _sip:
+                _months = int(st.number_input("For how many months", min_value=1, max_value=360, value=36,
+                                              key="mf_months_sip"))
+                _days = round(_months * 365 / 12)
+            else:
+                _unit = st.radio("Period in", ["Years", "Months"], horizontal=True, key="mf_unit")
+                if _unit == "Years":
+                    _yrs = st.number_input("Hold for (years)", min_value=0.25, max_value=30.0, value=3.0,
+                                           step=0.25, key="mf_years")
+                    _days = round(_yrs * 365)
+                else:
+                    _mths = st.number_input("Hold for (months)", min_value=1, max_value=360, value=12, key="mf_months")
+                    _days = round(_mths * 365 / 12)
+                _months = None
+
+        _res = mutual_funds.calculate(_mf_df, _mf_cat, float(_amount), _days, sip=_sip, months=_months)
+        _ok = _res[_res["Status"] == "OK"] if "Status" in _res else _res.iloc[0:0]
+        if _ok.empty:
+            st.info("None of these funds can be sold within that period (lock-in) or they lack enough history. "
+                    "Try a longer period.")
+        else:
+            _b = _ok.iloc[0]
+            _second = _ok.iloc[1] if len(_ok) > 1 else None
+            st.success(
+                f"🏆 **{_b['Fund']}**: put in ₹{_b['Invested ₹']:,.0f}, you'd get about **₹{_b['You get ₹']:,.0f}** "
+                f"(gain ₹{_b['Gain ₹']:,.0f}, {_b['Gain %']:+.1f}%) after exit load."
+                + (f" That's ₹{_b['You get ₹'] - _second['You get ₹']:,.0f} more than the next best, "
+                   f"{_second['Fund']}." if _second is not None else "")
+            )
+            _show = _res.copy()
+            _show.insert(0, "#", range(1, len(_show) + 1))
+            _money = [c for c in ("Invested ₹", "Value before exit load ₹", "Exit load ₹", "You get ₹", "Gain ₹")
+                      if c in _show]
+            _cols = ["#", "Fund"] + _money + [c for c in ("Gain %", "Yearly return used %", "Based on", "Status")
+                                              if c in _show]
+            st.dataframe(
+                _show[_cols].style.format({**{c: "₹{:,.0f}" for c in _money},
+                                           "Gain %": "{:+.1f}%", "Yearly return used %": "{:.2f}%"}, na_rep="—"),
+                hide_index=True, use_container_width=True,
+            )
+        with st.expander("ℹ️ How the calculator works", expanded=False):
+            st.markdown(
+                "- **Projection:** each fund's own past yearly return, carried forward. For 3 years or more "
+                "it uses the 5-year average (or 3-year if the fund is younger); for shorter holds, the "
+                "3-year average; liquid funds use their last year. **Past returns don't guarantee future "
+                "returns** - treat it as a comparison, not a promise.\n"
+                "- **Expense ratio** is already inside those returns (it's taken out of the NAV daily), so "
+                "it isn't subtracted twice. A lower one helps every year.\n"
+                "- **Exit load** is charged on the value of units sold inside the load period. For a SIP, "
+                "each month's instalment has its own holding period, so the recent ones may still pay it.\n"
+                "- **ELSS** funds have a 3-year lock-in per instalment, so they show as locked for shorter "
+                "periods.\n"
+                "- **Not included:** tax on your gains and stamp duty on purchases - both reduce what you "
+                "actually keep, and tax depends on how long you hold and your income."
+            )
 
 
 # ---------------------------------------------------------------------------

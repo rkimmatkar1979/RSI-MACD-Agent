@@ -242,6 +242,20 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 - **Watchlist:** pin stocks with ⭐ (saved per user).
 - **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
 
+### 💰 Mutual Funds tab (everyone sees it)
+Completely separate from the stock screen: nothing here touches the score or the Shortlist. Direct plan, growth option only.
+
+- **Two views:** 📈 **Mutual funds**, with a category picker (Large Cap, Flexi Cap, Mid Cap, Small Cap, Index (Nifty 50), ELSS (Tax Saver)), and 💧 **Liquid funds** as their own category. 3–5 popular funds per category (28 in all), listed in `config.MUTUAL_FUNDS`.
+- **Side-by-side table:** returns over 1M / 6M / 1Y / 3Y CAGR / 5Y CAGR (liquid funds: 7D / 1M / 3M scaled to a yearly rate, plus 1Y), expense ratio, exit load and NAV date. The best value in each column is shaded green.
+- **Calculator: "which fund leaves you with the most money?"** Enter a lump sum or a monthly SIP and how long you'll hold (liquid funds: lump sum, in days). Every fund is ranked by the ₹ you'd get back after exit load, and the winner and its lead over second place are shown.
+  - Example: ₹1,00,000 lump sum for 3 years in Large Cap → the top fund projects about ₹1.5 lakh.
+  - **Projection** = the fund's own past yearly return carried forward: 5-year CAGR for holds of 3 years or more (3-year if the fund is younger), 3-year CAGR for shorter holds, 1-year for liquid funds. **Past returns don't guarantee future ones** - it's a comparison, not a promise.
+  - **Expense ratio** is not subtracted again: it is already taken out of the daily NAV, so past returns include it.
+  - **Exit load** is charged on units sold inside their load period. In a SIP, each instalment has its own holding period.
+  - **ELSS** shows as locked when held under 3 years (each SIP instalment has its own 3-year lock-in).
+  - **Not included:** tax on gains and stamp duty.
+- **Data:** NAVs from AMFI via `api.mfapi.in` (cached 6 hours); expense ratios from Kuvera's data via `mf.captnemo.in` (cached 24 hours); exit loads typed by hand in `config.py`, last checked Dec 2026 (no free source has them). Data only loads while the tab is open.
+
 ### 🎯 Custom Analysis tab (admins, or everyone when login is off)
 Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
 
@@ -500,6 +514,9 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time (when the switch is on) |
 | `FETCH_ATTEMPTS` (ta_engine.py) | 2 | Download tries per stock |
 | `RESULTS_WARN_DAYS` / `SECTOR_CROWD_MIN` (app.py) | 7 / 4 | Heads-up: results within 7 days; 4+ stocks in one sector |
+| `MUTUAL_FUNDS` | 7 categories, 28 funds | Funds on the Mutual Funds tab: AMFI scheme code, name and exit-load tiers. ELSS has `lock_in_years: 3` |
+| `LIQUID_FUND_EXIT_LOAD` / `MF_EXIT_LOADS_CHECKED` | SEBI 6-day tiers / "Dec 2026" | Liquid-fund exit load and when the hand-typed exit loads were last checked |
+| `MF_NAV_CACHE_TTL` / `MF_DETAILS_CACHE_TTL` | 6 h / 24 h | How long fund NAVs and expense ratios are cached |
 
 ---
 
@@ -517,6 +534,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
 | `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
+| `mutual_funds.py` | Mutual Funds tab data (NAVs, expense ratios, return windows) and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
 | `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
 | `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile top 15s after each scan and checks their outcomes |
@@ -536,6 +554,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **Price data depends on Yahoo Finance**, which sometimes drops tickers after corporate actions (for example TATAMOTORS.NS no longer returns data).
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
 - **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
+- **Mutual fund exit loads are typed by hand** and can go stale when a fund house changes them; re-check them on the fund websites now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—".
 - **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.
 
 ---

@@ -337,6 +337,42 @@ def _llm_error_message(e):
     return f"AI analysis unavailable: unexpected response format from LLM API ({e})."
 
 
+PORTFOLIO_COACH_SYSTEM_PROMPT = (
+    "You explain mutual fund portfolio check-ups to everyday Indian investors in "
+    "plain, friendly English with rupee examples and no jargon. You only explain "
+    "and sanity-check the numbers and the rule-based plan you are given - you never "
+    "invent returns, fund names or figures, and you never name funds outside the "
+    "ones listed."
+)
+
+
+def get_portfolio_review(summary):
+    """
+    Plain-language write-up of a mutual fund portfolio check-up (built by
+    mf_portfolio.summary_text). The plan itself is rule-based; the AI only
+    explains it and points out anything the person should think about.
+    Same caching and graceful failure as the other AI calls.
+    """
+    if not config.LLM_API_KEY or config.LLM_API_KEY == "your_llm_api_key_here":
+        return "AI review skipped: LLM_API_KEY is not configured. The rule-based check-up above still applies."
+    prompt = (
+        "Here is a mutual fund portfolio check-up for an Indian investor (direct plans, growth option). "
+        "Returns are each fund's past yearly growth; past returns don't guarantee future ones.\n\n"
+        f"{summary}\n\n"
+        "Write a short markdown review (bullets, under 250 words) with exactly these sections:\n"
+        "- **Where you stand**: 2-3 bullets on the mix, cost and any weak funds, using the numbers above.\n"
+        "- **What to do next**: the next steps in order, following the plan and course of action above "
+        "(name the funds and rupee amounts from the plan).\n"
+        "- **Keep in mind**: 1-2 bullets on risks (market falls, exit loads, ELSS lock-in, tax on gains) "
+        "that matter for this person.\n"
+        "Do not recommend any fund that isn't named above. Do not promise returns."
+    )
+    try:
+        return _call_llm(prompt, PORTFOLIO_COACH_SYSTEM_PROMPT)
+    except (requests.exceptions.RequestException, KeyError, IndexError, ValueError) as e:
+        return f"{_llm_error_message(e)} The rule-based check-up above still applies."
+
+
 def _format_sector_trends(sector_trend_df):
     """One line per sector: 'Sector: +x.xx% (1W), +y.yy% (1M)', strongest week first."""
     lines = []

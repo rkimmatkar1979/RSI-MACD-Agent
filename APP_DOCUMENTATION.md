@@ -256,6 +256,22 @@ Completely separate from the stock screen: nothing here touches the score or the
   - **Not included:** tax on gains and stamp duty.
 - **Data:** NAVs from AMFI via `api.mfapi.in` (cached 6 hours); expense ratios from Kuvera's data via `mf.captnemo.in` (cached 24 hours); exit loads typed by hand in `config.py`, last checked Dec 2026 (no free source has them). Data only loads while the tab is open.
 
+### 🧭 Portfolio Analyzer tab (everyone sees it; after ML Predictions)
+A check-up for the mutual funds someone already holds, and where their next money should go. Also separate from the stock screen. A rule-based guide using past returns, not advice from a SEBI-registered adviser.
+
+1. **Your funds:** an editable table. Pick each fund from the Mutual Funds tab's list (or "Other <category> fund" for one not on it, which still counts in the mix) and enter today's value.
+2. **Your goal and next investment:** how much ups and downs you can live with (🛡️ Safe / ⚖️ Balanced / 🚀 Aggressive), when you'll need the money, an optional "save tax under 80C" tick, and the next monthly SIP or one-time amount. **💾 Save my portfolio** keeps all of it per user (table `mf_portfolios`), so it reloads next time.
+3. **Check-up:** portfolio value, share in equity, average expense ratio, yearly fees in ₹, average past return; a **mix vs target** chart; and each fund marked ✅ fine or ⚠️ **lagging** (2%+ a year behind the best fund in its category) / **costly** (expense ratio 0.30%+ above the cheapest).
+4. **What to invest in next:** the amount split across funds, e.g. *₹20,000 SIP → ₹4,100 Axis Liquid, ₹10,500 HDFC Flexi Cap, ₹5,400 HDFC Mid Cap*. Money goes to the parts furthest below target, so the mix is fixed by adding, not selling. A fund already held is reused when it's doing fine; otherwise the best fund on the list for that part.
+5. **Course of action:** numbered steps, e.g. build a liquid-fund safety cushion, pause new money into an over-weight part, too many funds in one part, weak funds to stop SIPs in (with the exit-load and tax reminder before moving money), ELSS lock-in, too much equity for a short goal.
+6. **🤖 AI review** (button): the LLM explains the check-up in plain words. It is given only the numbers and plan above and told not to name other funds or promise returns; it doesn't change the plan.
+
+**The rules** (`mf_portfolio.py`):
+- Five parts: Liquid (safety), Large cap (core: large-cap + Nifty 50 index), Flexi / ELSS, Mid cap, Small cap.
+- Targets for money kept 3+ years: Safe 20/45/25/10/0, Balanced 10/35/25/18/12, Aggressive 5/25/25/25/20 (%, in that order). Needed within 1 year: all liquid. Within 3 years: 50% liquid, 35% large cap, 15% flexi (and no ELSS, because of its 3-year lock-in).
+- Pieces under ₹500 are folded into the biggest piece.
+- Not included: tax on gains, other savings (FDs, PF, stocks).
+
 ### 🎯 Custom Analysis tab (admins, or everyone when login is off)
 Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
 
@@ -534,6 +550,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
 | `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
+| `mf_portfolio.py` | Portfolio Analyzer rules: mix vs target, weak/costly fund checks, next-investment split, course of action, and the text summary sent to the AI |
 | `mutual_funds.py` | Mutual Funds tab data (NAVs, expense ratios, return windows) and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
 | `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
@@ -554,6 +571,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **Price data depends on Yahoo Finance**, which sometimes drops tickers after corporate actions (for example TATAMOTORS.NS no longer returns data).
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
 - **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
+- **Portfolio Analyzer picks only from the funds on the Mutual Funds tab** (28 funds). It judges funds on past returns, which can change, and doesn't know about tax, the person's other savings, or when each unit was bought (so exit loads on moving money are a reminder, not a calculation).
 - **Mutual fund exit loads are typed by hand** and can go stale when a fund house changes them; re-check them on the fund websites now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—".
 - **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.
 

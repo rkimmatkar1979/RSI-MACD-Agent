@@ -693,11 +693,12 @@ TAB_SHORTLIST = "📋 Shortlist"
 TAB_MF = "💰 Mutual Funds"
 TAB_CUSTOM = "🎯 Custom Analysis"
 TAB_ML = "🤖 ML Predictions"
+TAB_PORTFOLIO = "🧭 Portfolio Analyzer"
 TAB_ANALYTICS = "📊 Analytics"
 TAB_ADMIN = "👑 Admin"
 _TAB_CONTAINER_KEYS = {
     TAB_SHORTLIST: "shortlist", TAB_MF: "mf",
-    TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
+    TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_PORTFOLIO: "portfolio", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
 }
 
 # Analytics tab temporarily disabled - flip this back to True to restore it.
@@ -714,6 +715,7 @@ if can_use_admin_tools:
     tab_names.append(TAB_CUSTOM)
     if ML_PREDICTIONS_TAB_ENABLED:
         tab_names.append(TAB_ML)
+tab_names.append(TAB_PORTFOLIO)
 if ANALYTICS_TAB_ENABLED:
     tab_names.append(TAB_ANALYTICS)
 if is_admin:
@@ -766,6 +768,7 @@ st.markdown(
 
 tab_shortlist = st.container(key="tab_shortlist")
 tab_mf = st.container(key="tab_mf")
+tab_portfolio = st.container(key="tab_portfolio")
 tab_custom = st.container(key="tab_custom") if can_use_admin_tools else None
 tab_ml = st.container(key="tab_ml") if (can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED) else None
 tab_analytics = st.container(key="tab_analytics") if ANALYTICS_TAB_ENABLED else None
@@ -2584,6 +2587,201 @@ if active_tab == TAB_MF:
                 "- **Not included:** tax on your gains and stamp duty on purchases - both reduce what you "
                 "actually keep, and tax depends on how long you hold and your income."
             )
+
+
+# ---------------------------------------------------------------------------
+# Portfolio Analyzer tab: the person enters the mutual funds they hold; a
+# rule-based check (mf_portfolio.py) shows their mix vs a target, weak or
+# costly funds, where the next money should go and a course of action. An
+# optional AI write-up explains it in plain words. Separate from the stock
+# screen - nothing here touches the stock scoring.
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=config.MF_NAV_CACHE_TTL, show_spinner="Loading fund data for every category...")
+def _mf_all_categories():
+    import mutual_funds
+    from concurrent.futures import ThreadPoolExecutor
+    cats = list(config.MUTUAL_FUNDS)
+    with ThreadPoolExecutor(max_workers=len(cats)) as ex:
+        return dict(zip(cats, ex.map(mutual_funds.load_category, cats)))
+
+
+PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressive": "🚀 Aggressive"}
+
+if active_tab == TAB_PORTFOLIO:
+    with tab_portfolio:
+        import mf_portfolio
+        from ai_analyst import get_portfolio_review
+
+        st.subheader("🧭 Portfolio Analyzer (mutual funds)")
+        st.caption(
+            "Enter the mutual funds you hold and today's value of each. You get how your money is spread "
+            "against a target mix, which funds lag or cost too much, where your next investment should go, "
+            "and a step-by-step course of action. A rule-based guide using past returns - not advice from a "
+            "SEBI-registered adviser."
+        )
+
+        _fund_opts = mf_portfolio.fund_options()
+        # Load the saved portfolio once per session.
+        if "pf_holdings" not in st.session_state:
+            _saved = db_handler.get_mf_portfolio(user_email) or {}
+            _rows = [h for h in _saved.get("holdings", []) if h.get("label") in _fund_opts]
+            st.session_state["pf_holdings"] = pd.DataFrame(
+                _rows or [], columns=["label", "value"]).rename(columns={"label": "Fund", "value": "Current value ₹"})
+            _set = _saved.get("settings", {})
+            st.session_state.setdefault("pf_profile", _set.get("profile", "Balanced"))
+            st.session_state.setdefault("pf_years", int(_set.get("years", 5)))
+            st.session_state.setdefault("pf_tax", bool(_set.get("tax", False)))
+            st.session_state.setdefault("pf_mode", _set.get("mode", "Monthly SIP"))
+            st.session_state.setdefault("pf_amount", int(_set.get("amount", 10000)))
+            st.session_state["pf_saved_at"] = _saved.get("saved_at")
+
+        # --- 1. Holdings ---------------------------------------------------------
+        st.markdown("#### 1. Your funds")
+        st.caption("Add a row per fund (➕ at the bottom of the table). Not on our list? Pick "
+                   "\"Other <category> fund\" so it still counts in your mix.")
+        _edited = st.data_editor(
+            st.session_state["pf_holdings"], key="pf_editor", num_rows="dynamic", hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Fund": st.column_config.SelectboxColumn("Fund", options=list(_fund_opts), required=True, width="large"),
+                "Current value ₹": st.column_config.NumberColumn("Current value ₹", min_value=0, step=1000,
+                                                                format="₹%d", required=True),
+            },
+        )
+
+        # --- 2. Goal and next investment ------------------------------------------
+        st.markdown("#### 2. Your goal and next investment")
+        _g1, _g2, _g3 = st.columns([1.3, 1, 1.4])
+        with _g1:
+            _profile = st.segmented_control(
+                "How much ups and downs can you live with?", list(PF_PROFILES),
+                format_func=lambda k: PF_PROFILES[k], key="pf_profile") or "Balanced"
+            _tax = st.checkbox("I want to save tax under 80C (old tax regime)", key="pf_tax",
+                               help="Uses an ELSS fund for the flexi part. ELSS locks each purchase for 3 years.")
+        with _g2:
+            _years = int(st.number_input("When will you need this money? (years from now)", min_value=0,
+                                         max_value=40, step=1, key="pf_years"))
+        with _g3:
+            _mode = st.radio("Next investment", ["Monthly SIP", "One-time"], horizontal=True, key="pf_mode")
+            _amount = float(st.number_input("Monthly SIP amount (₹)" if _mode == "Monthly SIP" else "One-time amount (₹)",
+                                            min_value=0, step=500, key="pf_amount"))
+        _sip = _mode == "Monthly SIP"
+
+        _holdings = [{"label": r["Fund"], "value": float(r["Current value ₹"] or 0)}
+                     for _, r in _edited.iterrows()
+                     if isinstance(r.get("Fund"), str) and pd.notna(r.get("Current value ₹"))]
+
+        _sv1, _sv2 = st.columns([1, 3])
+        with _sv1:
+            if st.button("💾 Save my portfolio", use_container_width=True):
+                try:
+                    _when = db_handler.save_mf_portfolio(user_email, {
+                        "holdings": _holdings,
+                        "settings": {"profile": _profile, "years": _years, "tax": _tax, "mode": _mode,
+                                     "amount": _amount}})
+                    st.session_state["pf_saved_at"] = _when
+                    st.session_state["pf_holdings"] = _edited
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
+        with _sv2:
+            if st.session_state.get("pf_saved_at"):
+                st.caption(f"Saved {st.session_state['pf_saved_at']}. It reloads next time you open this tab.")
+
+        if not _holdings and _amount <= 0:
+            st.info("Add your funds above (or just enter an amount to invest) to see the check-up.")
+        else:
+            _res = mf_portfolio.analyze(_holdings, _mf_all_categories(), _profile, _years, _amount, _sip, _tax)
+            _stt = _res["stats"]
+
+            # --- 3. Check-up ----------------------------------------------------------
+            st.markdown("#### 3. Check-up")
+            if _res["total"]:
+                _stat_tiles([
+                    ("Portfolio value", f"₹{_res['total']:,.0f}", f"{_stt['Funds held']} funds"),
+                    ("In equity funds", f"{_stt['Equity %']:.0f}%", "rest in liquid"),
+                    ("Avg expense ratio", "—" if _stt["Weighted expense ratio %"] is None
+                     else f"{_stt['Weighted expense ratio %']:.2f}%", "weighted by value"),
+                    ("Yearly fees", f"₹{_stt['Yearly cost ₹']:,.0f}", "already inside the NAV"),
+                    ("Avg past return", "—" if _stt["Weighted yearly return %"] is None
+                     else f"{_stt['Weighted yearly return %']:.1f}%/yr", "listed funds only"),
+                ])
+                _bk = pd.DataFrame(_res["buckets"])
+                _fig = go.Figure([
+                    go.Bar(name="Now", y=_bk["Bucket"], x=_bk["Now %"], orientation="h",
+                           text=[f"{v:.0f}%" for v in _bk["Now %"]], textposition="outside"),
+                    go.Bar(name="Target", y=_bk["Bucket"], x=_bk["Target %"], orientation="h",
+                           text=[f"{v}%" for v in _bk["Target %"]], textposition="outside", opacity=0.55),
+                ])
+                _fig.update_layout(barmode="group", height=300, margin=dict(l=10, r=30, t=30, b=10),
+                                   title=f"Your mix vs target ({_res['target_note']})",
+                                   yaxis=dict(autorange="reversed"), xaxis=dict(ticksuffix="%"),
+                                   legend=dict(orientation="h", y=-0.15))
+                st.plotly_chart(_fig, use_container_width=True)
+
+                _hv = pd.DataFrame([{
+                    "Fund": r["Fund"], "Category": r["Category"], "Value ₹": r["Value ₹"], "Share %": r["Share %"],
+                    "Check": "⚠️ " + "; ".join(r["flags"]) if r["flags"]
+                    else ("✅ fine" if r["_code"] is not None else "— not on our list, mix only"),
+                    "Past yearly return %": r.get("Yearly return %"), "Best in category %": r.get("Best in category %"),
+                    "Expense ratio %": r.get("Expense ratio %"),
+                } for r in _res["holdings"]])
+                for _c in ("Past yearly return %", "Best in category %", "Expense ratio %"):
+                    # As text, so funds not on our list show "—" rather than "None".
+                    _hv[_c] = [("—" if v is None or v != v else f"{v:.2f}") for v in _hv[_c]]
+                st.dataframe(_hv.style.format({"Value ₹": "₹{:,.0f}", "Share %": "{:.1f}"}),
+                             hide_index=True, use_container_width=True)
+                st.caption("Past yearly return = 5-year average growth (3-year, then 1-year, if the fund is "
+                           "younger; liquid funds 1-year). ⚠️ lagging = 2%+ a year behind the best fund in its "
+                           "category; costly = expense ratio 0.30%+ above the cheapest.")
+
+            # --- 4. What to invest in next ---------------------------------------------
+            st.markdown("#### 4. What to invest in next")
+            if _res["plan"]:
+                _pl = pd.DataFrame(_res["plan"])
+                st.success(
+                    f"Your next {'monthly SIP' if _sip else 'investment'} of **₹{_amount:,.0f}**: "
+                    + ", ".join(f"**₹{p['Amount ₹']:,.0f}** → {p['Fund']}" for p in _res["plan"]) + "."
+                )
+                st.dataframe(_pl[["Fund", "Amount ₹", "Bucket", "Why"]].style.format({"Amount ₹": "₹{:,.0f}"}),
+                             hide_index=True, use_container_width=True)
+                st.caption("Money goes first to the parts of your mix furthest below target, so you rebalance by "
+                           "adding - no selling needed. A fund you already hold is reused when it's doing fine.")
+            else:
+                st.caption("Enter an amount in step 2 to see where it should go.")
+
+            # --- 5. Course of action ---------------------------------------------------
+            st.markdown("#### 5. Course of action")
+            st.markdown("\n".join(f"{i}. {a}" for i, a in enumerate(_res["actions"], 1)))
+
+            # --- 6. AI review ------------------------------------------------------------
+            st.markdown("#### 🤖 AI review")
+            _summary = mf_portfolio.summary_text(_res, _profile, _years, _amount, _sip, _tax)
+            _ai_key = hash(_summary)
+            if st.button("Explain my check-up in plain words", key="pf_ai_btn"):
+                with st.spinner("Writing your review..."):
+                    st.session_state["pf_ai"] = (_ai_key, get_portfolio_review(_summary))
+            _ai = st.session_state.get("pf_ai")
+            if _ai and _ai[0] == _ai_key:
+                st.markdown(_ai[1])
+            elif _ai:
+                st.caption("Your inputs changed since the last review - press the button again for an updated one.")
+            else:
+                st.caption("The AI explains the check-up above in plain words; it doesn't change the plan.")
+
+            with st.expander("ℹ️ How the check-up works", expanded=False):
+                st.markdown(
+                    "- **Five parts of a mix:** Liquid (safety money), Large cap (core: large-cap and Nifty 50 "
+                    "index funds), Flexi / ELSS, Mid cap, Small cap.\n"
+                    "- **Target mix** for money kept 3+ years: Safe 20/45/25/10/0, Balanced 10/35/25/18/12, "
+                    "Aggressive 5/25/25/25/20 (% in the order above). Needed within a year: all liquid. "
+                    "Within 3 years: 50% liquid, 35% large cap, 15% flexi.\n"
+                    "- **Next money** is split by how far each part is below its target. Pieces under ₹500 "
+                    "are folded into the biggest piece.\n"
+                    "- **Fund picks** come only from the funds on the Mutual Funds tab: the highest past yearly "
+                    "return in that part (5-year, else 3-year), then the lowest expense ratio.\n"
+                    "- **Not included:** tax on gains, your other savings (FDs, PF, stocks), and exit loads on "
+                    "money you might move - the course of action says when to check those."
+                )
 
 
 # ---------------------------------------------------------------------------

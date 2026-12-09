@@ -238,6 +238,16 @@ def init_db():
                     PRIMARY KEY (user_email, ticker)
                 )
             """)
+            # Portfolio Analyzer tab: one saved mutual fund portfolio per
+            # user (holdings + settings as JSON). Same user_email keying as
+            # the watchlist. Not in the public backup (holds user emails).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS mf_portfolios (
+                    user_email TEXT PRIMARY KEY,
+                    data_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS custom_analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -911,6 +921,29 @@ def remove_from_watchlist(user_email, ticker):
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to remove {ticker} from watchlist for {user_email}: {e}")
         raise
+
+
+def get_mf_portfolio(user_email):
+    """This user's saved portfolio ({"holdings": [...], "settings": {...}}), or None."""
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT data_json FROM mf_portfolios WHERE user_email = ?",
+                               (user_email,)).fetchone()
+        return json.loads(row["data_json"]) if row else None
+    except (*_DB_ERRORS, ValueError) as e:
+        print(f"[db_handler] Failed to load MF portfolio for {user_email}: {e}")
+        return None
+
+
+def save_mf_portfolio(user_email, data):
+    """Saves (replaces) this user's portfolio. Returns the saved time, or raises on DB failure."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO mf_portfolios (user_email, data_json, updated_at) VALUES (?, ?, ?)",
+            (user_email, json.dumps({**data, "saved_at": now}), now),
+        )
+    return now
 
 
 def save_custom_analysis(tickers, signals_df, ai_commentary):

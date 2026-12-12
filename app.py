@@ -1176,12 +1176,14 @@ _TRACKED_LISTS = {
         "52-week high, in a strong sector. Tested year by year on years it never learned from (2018 – Sep "
         "2026): about ₹18,400 per 100 trades of ₹10,000, against ₹10,800 for the live score. **Not proven:** "
         "it lost slightly in 2025–26, so it failed the pass bar and is only being tracked."),
-    "New: trees": ("dip_trees",
-        "A **new dip ranking** (Dec 2026) using a small tree model (like ML-2) on the same 29 inputs plus "
-        "3 market-wide ones (market's 20-day move and swings, share of stocks above their 200-day average), "
-        "trained on 10 years of point-in-time data. Tested year by year on unseen years (2018 – Sep 2026): "
-        "about ₹18,300 per 100 trades of ₹10,000, against ₹10,800 for the live score. **Not proven:** it "
-        "lost badly in 2018, so it failed the pass bar and is only being tracked."),
+    "New: trees + surprise": ("dip_trees_eps",
+        "A **new dip ranking** (Dec 2026) using a small tree model (like ML-2) on the same 29 inputs, plus "
+        "**how the last quarterly results compared with forecasts** (earnings surprise, EPS growth) and 3 "
+        "market-wide inputs, trained on 10 years of point-in-time data. Dips after results that **beat** "
+        "forecasts recovered better than dips after a **miss**. Tested year by year on unseen years (2018 – "
+        "Sep 2026): about ₹18,500 per 100 trades of ₹10,000, against ₹10,800 for the live score - the only "
+        "version so far to clear the strict luck check. **Not proven:** it lost in 2018, so it failed the "
+        "pass bar and is only being tracked."),
 }
 
 
@@ -3199,8 +3201,8 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
                 "so they can be compared on new data. 1) Live score (the app today). "
                 "2) Live 70% + ML-2 30%. 3) Live 50% + ML-2 50%. ML-2 ranks only "
                 "stocks at least 5% below their 90-day high. 4) Percentile scoring. "
-                "5) and 6) The new dip rankings (weighted and trees, Dec 2026, trained on "
-                "10 years of data; see ml/dip_rank.py). "
+                "5) and 6) The new dip rankings (weighted, and trees + earnings surprise; Dec 2026, "
+                "trained on 10 years of data; see ml/dip_rank.py). "
                 "Rules match the backtest: buy at the next day's open, sell at +8% "
                 "(+7.55% after charges), otherwise close after 63 trading days. One "
                 "scan per week is counted. 'Finished' trades are those whose full "

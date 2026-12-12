@@ -10,7 +10,8 @@ Variants logged every scan (top SHORTLIST_MAX_SIZE each):
   percentile  same five parts/weights as live, each scored by its rank vs
               all other stocks that day instead of fixed cut-offs
   dip_weighted  new dip ranking (Dec 2026), weighted inputs - see ml/dip_rank.py
-  dip_trees     new dip ranking (Dec 2026), shallow trees - see ml/dip_rank.py
+  dip_trees_eps new dip ranking (Dec 2026), shallow trees + earnings surprise - see ml/dip_rank.py
+                (replaced the plain "dip_trees" version on 12 Dec 2026, before it had any finished trades)
 
 ML-2 is a shallow XGBoost model (ml/models/shadow_ml2_trees.json) trained on
 the Dec 2022 - Sep 2026 point-in-time backtest to predict each dip's money
@@ -49,9 +50,9 @@ VARIANTS = {
     "blend_50": "Live 50% + ML-2 50%",
     "percentile": "Percentile scoring",
     "dip_weighted": "New dip ranking: weighted (10y)",
-    "dip_trees": "New dip ranking: trees (10y)",
+    "dip_trees_eps": "New dip ranking: trees + earnings surprise (10y)",
 }
-NEW_RANKINGS = ("dip_weighted", "dip_trees")
+NEW_RANKINGS = ("dip_weighted", "dip_trees_eps")
 _FRAMES = {}   # ticker -> daily OHLCV of the latest build_snapshot() (for the new dip rankings)
 
 
@@ -347,7 +348,7 @@ VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict judges a
 VERDICT_GOAL_TRADES = 100
 DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
 VERDICT_NAMES = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50",
-                 "dip_weighted": "New: weighted", "dip_trees": "New: trees"}
+                 "dip_weighted": "New: weighted", "dip_trees_eps": "New: trees + surprise"}
 
 
 def verdict_numbers(detail):

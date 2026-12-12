@@ -7,17 +7,18 @@ Sep 2026, real Nifty 100 + Midcap 150 members on each date), predicting each
 dip's money result (buy next open, sell at +8%, else close after 63 sessions,
 0.45% charges), measured against that day's average dip:
 
-  dip_weighted  ridge regression (weighted sum of 29 inputs)
-  dip_trees     shallow XGBoost on the same inputs + 3 market-wide inputs
+  dip_weighted   ridge regression (weighted sum of 29 inputs)
+  dip_trees_eps  shallow XGBoost on the same inputs + 4 earnings-surprise inputs
+                 + 3 market-wide inputs (replaced the plain tree version, Dec 2026)
 
 Pool: stocks at least 5% below their 90-day high. Inputs are per-date percentile
 ranks within that pool (market inputs raw). In the year-by-year test on unseen
-years (2018 - Sep 2026) they made about ₹18,400 per 100 trades of ₹10,000
-against ₹10,800 for the live score, but each lost in one period, so they did
-not pass the pre-set bar and are only being tracked.
+years (2018 - Sep 2026), per 100 trades of ₹10,000: weighted ₹18,182, trees +
+surprise ₹18,470, live score ₹10,834. Each lost in at least one period (trees +
+surprise only in 2018), so neither passed the pre-set bar; both are only tracked.
 
 The input formulas here are the ones the backtest used (scratchpad
-rank_features.py / long_backtest.py / long_results_test.py) - keep them
+rank_features.py / long_backtest.py / long_results_test.py / surprise_test.py) - keep them
 identical, or the models stop meaning anything.
 
 Retrain:  python -m ml.dip_rank --train <rank_rows.pkl>
@@ -31,8 +32,8 @@ import pandas as pd
 
 MODEL_DIR = os.path.join("ml", "models")
 RIDGE_PATH = os.path.join(MODEL_DIR, "dip_rank_weighted.json")
-TREES_PATH = os.path.join(MODEL_DIR, "dip_rank_trees.json")
-TREES_META_PATH = os.path.join(MODEL_DIR, "dip_rank_trees_meta.json")
+TREES_PATH = os.path.join(MODEL_DIR, "dip_rank_trees_eps.json")
+TREES_META_PATH = os.path.join(MODEL_DIR, "dip_rank_trees_eps_meta.json")
 POOL_MIN_OFF90 = 0.05
 
 FEATS = ["score", "p_fib", "p_rsi", "p_macd", "p_swing", "p_sector", "off90", "day_ret", "ret5_back",
@@ -40,6 +41,9 @@ FEATS = ["score", "p_fib", "p_rsi", "p_macd", "p_swing", "p_sector", "off90", "d
          "ret20", "vol20", "vol_ratio_60_250", "atr_pct", "volu_ratio", "volu_ratio5", "close_loc",
          "down_days10", "max_drop_day20", "days_since_90h", "rel_sector20", "sector_ret20"]
 MARKET = ["mkt20", "mkt_vol20", "breadth200"]
+SURPRISE = ["sur_last", "sur_beat", "eps_yoy", "days_res"]   # tree version only
+TREES_FEATS = FEATS + SURPRISE
+SURPRISE_MAX_AGE_DAYS = 100
 RESULTS_LOOKBACK, RESULTS_COMING, RESULTS_FALL = 20, 5, -0.04
 TREES_PARAMS = dict(max_depth=3, n_estimators=300, learning_rate=0.03, subsample=0.8, colsample_bytree=0.8,
                     min_child_weight=50, reg_lambda=5, random_state=7)
@@ -99,6 +103,8 @@ def results_features(df, events, mkt_idx):
     out = {"res_recent": 0.0, "res_react": 0.0, "res_coming": 0.0}
     if events is None or len(events) == 0:
         return out
+    if isinstance(events, pd.DataFrame):
+        events = events["ts_ist"]
     idx = df.index
     i = len(idx) - 1
     d = idx[-1]
@@ -121,17 +127,50 @@ def results_features(df, events, mkt_idx):
     return out
 
 
+def surprise_features(events, d):
+    """
+    Last results' EPS surprise as of scan date d. events: DataFrame with ts_ist, surprise (%), eps.
+    Known only if announced before d's close (at/after 15:30 IST counts from the next day); older
+    than 100 days = no information.
+    """
+    out = {"sur_last": np.nan, "sur_beat": 0.0, "eps_yoy": np.nan, "days_res": np.nan}
+    if not isinstance(events, pd.DataFrame) or events.empty:
+        return out
+    e = events.dropna(subset=["ts_ist"]).sort_values("ts_ist").reset_index(drop=True)
+    e["known_from"] = e["ts_ist"].dt.normalize() + pd.to_timedelta(
+        ((e["ts_ist"].dt.hour * 60 + e["ts_ist"].dt.minute) >= 15 * 60 + 30).astype(int), unit="D")
+    prev4 = e["eps"].shift(4)
+    e["eps_yoy"] = ((e["eps"] - prev4) / prev4.abs().clip(lower=0.5)).clip(-2, 2)
+    k = np.searchsorted(e["known_from"].to_numpy(), np.datetime64(d), side="right") - 1
+    if k < 0:
+        return out
+    row = e.iloc[k]
+    days = (pd.Timestamp(d) - row["known_from"]).days
+    if days > SURPRISE_MAX_AGE_DAYS:
+        return out
+    sur = row["surprise"]
+    out.update({"sur_last": float(np.clip(sur, -100, 100)) if pd.notna(sur) else np.nan,
+                "sur_beat": float(np.sign(sur)) if pd.notna(sur) else 0.0,
+                "eps_yoy": row["eps_yoy"], "days_res": float(days)})
+    return out
+
+
 def fetch_results_dates(tickers, workers=8):
-    """{ticker: Series of results timestamps (IST)} from Yahoo. Missing/failed tickers are left out."""
+    """
+    {ticker: DataFrame(ts_ist, surprise, eps)} of quarterly results from Yahoo (about 3 years,
+    including the next scheduled date). Missing/failed tickers are left out.
+    """
     import yfinance as yf
     from concurrent.futures import ThreadPoolExecutor
 
     def one(t):
         try:
-            e = yf.Ticker(t).get_earnings_dates(limit=12)
+            e = yf.Ticker(t).get_earnings_dates(limit=16)
             if e is None or e.empty:
                 return t, None
-            return t, pd.Series(e.index.tz_convert("Asia/Kolkata").tz_localize(None))
+            return t, pd.DataFrame({"ts_ist": e.index.tz_convert("Asia/Kolkata").tz_localize(None),
+                                    "surprise": e.get("Surprise(%)"), "eps": e.get("Reported EPS")}
+                                   ).reset_index(drop=True)
         except Exception:
             return t, None
 
@@ -142,8 +181,9 @@ def fetch_results_dates(tickers, workers=8):
 def build_inputs(d, frames, results_dates):
     """
     d: snapshot DataFrame with ticker, sector, live (score) and p_fib..p_sector columns.
-    frames: {ticker: daily OHLCV up to the scan date}. results_dates: {ticker: Series}.
-    Returns d with every input in FEATS + MARKET added.
+    frames: {ticker: daily OHLCV up to the scan date}. results_dates: {ticker: DataFrame(ts_ist,
+    surprise, eps)} (a plain Series of timestamps also works; surprise inputs are then empty).
+    Returns d with every input in FEATS + SURPRISE + MARKET added.
     """
     closes = pd.DataFrame({t: f["Close"] for t, f in frames.items()})
     mkt, mkt20, mvol, breadth = market_series(closes)
@@ -153,7 +193,8 @@ def build_inputs(d, frames, results_dates):
         if f is None or len(f) < 116:   # FIB_LOOKBACK_DAYS + MACD_SLOW, as the scan requires
             rows.append({})
             continue
-        rows.append({**price_features(f), **results_features(f, results_dates.get(t), mkt)})
+        ev = results_dates.get(t)
+        rows.append({**price_features(f), **results_features(f, ev, mkt), **surprise_features(ev, f.index[-1])})
     new = pd.DataFrame(rows)
     d = d.reset_index(drop=True).drop(columns=[c for c in new.columns if c in d.columns])
     d = pd.concat([d, new], axis=1)
@@ -165,18 +206,18 @@ def build_inputs(d, frames, results_dates):
     return d
 
 
-def _ranked(pool):
-    return pool[FEATS].rank(pct=True).fillna(0.5) - 0.5
+def _ranked(pool, feats=TREES_FEATS):
+    return pool[feats].rank(pct=True).fillna(0.5) - 0.5
 
 
 # ----------------------------------------------------------------- predict
 def predict(d):
-    """Adds dip_weighted / dip_trees predictions for pool stocks (NaN outside the pool)."""
+    """Adds dip_weighted / dip_trees_eps predictions for pool stocks (NaN outside the pool)."""
     import xgboost as xgb
     d = d.copy()
     pool = d[d["off90"] >= POOL_MIN_OFF90]
     d["dip_weighted"] = np.nan
-    d["dip_trees"] = np.nan
+    d["dip_trees_eps"] = np.nan
     if pool.empty:
         return d
     X = _ranked(pool)
@@ -188,7 +229,7 @@ def predict(d):
         Xt[c] = pool[c].fillna(meta["market_fill"][c])
     m = xgb.XGBRegressor()
     m.load_model(TREES_PATH)
-    d.loc[pool.index, "dip_trees"] = m.predict(Xt[meta["features"]])
+    d.loc[pool.index, "dip_trees_eps"] = m.predict(Xt[meta["features"]])
     return d
 
 
@@ -198,7 +239,7 @@ def train(rows_path):
     from xgboost import XGBRegressor
     r = pd.read_pickle(rows_path)
     pool = r[r["off90"] >= POOL_MIN_OFF90].copy()
-    X = pool.groupby("date")[FEATS].rank(pct=True).fillna(0.5) - 0.5
+    X = pool.groupby("date")[TREES_FEATS].rank(pct=True).fillna(0.5) - 0.5
     fill = {c: float(pool[c].median()) for c in MARKET}
     for c in MARKET:
         X[c] = pool[c].fillna(fill[c])
@@ -209,9 +250,10 @@ def train(rows_path):
                "coef": rg.coef_.tolist(), "intercept": float(rg.intercept_),
                "trained_on": f"{pool['date'].min().date()} .. {pool['date'].max().date()}", "rows": len(pool)},
               open(RIDGE_PATH, "w"), indent=1)
-    m = XGBRegressor(n_jobs=8, **TREES_PARAMS).fit(X[FEATS + MARKET], y)
+    m = XGBRegressor(n_jobs=8, **TREES_PARAMS).fit(X[TREES_FEATS + MARKET], y)
     m.save_model(TREES_PATH)
-    json.dump({"model": "shallow XGBoost, money target", "params": TREES_PARAMS, "features": FEATS + MARKET,
+    json.dump({"model": "shallow XGBoost + earnings surprise, money target", "params": TREES_PARAMS,
+               "features": TREES_FEATS + MARKET,
                "market_fill": fill, "trained_on": f"{pool['date'].min().date()} .. {pool['date'].max().date()}",
                "rows": len(pool)}, open(TREES_META_PATH, "w"), indent=1)
     print(f"trained on {len(pool):,} dip rows, {pool['date'].min().date()} .. {pool['date'].max().date()}")

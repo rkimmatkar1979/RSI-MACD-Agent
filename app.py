@@ -1023,11 +1023,11 @@ def _render_ml_verdict_card(detail):
     nums = verdict_numbers(detail)
     resolved, verdict = verdict_text(nums)
     with st.container(border=True):
-        st.markdown("#### 🏁 Verdict: live score vs live + ML")
+        st.markdown("#### 🏁 Verdict: live score vs the tracked alternatives")
         st.markdown(f"**Completed Trades: {resolved} / {VERDICT_GOAL_TRADES}** "
                     "(full 63-trading-day window passed; one scan a week; counted per list)")
         st.progress(min(resolved / VERDICT_GOAL_TRADES, 1.0))
-        cols = st.columns(3)
+        cols = st.columns(len(VERDICT_NAMES))
         for col, (v, label) in zip(cols, VERDICT_NAMES.items()):
             x = nums[v]
             with col:
@@ -1037,6 +1037,9 @@ def _render_ml_verdict_card(detail):
                 st.metric("Deep Losers (>15% down)",
                           f"{x['deep']}" + (f"  ({x['deep_per_100']:.1f} per 100)" if x["n"] else ""))
                 st.caption(f"{x['n']} finished trades")
+        st.caption("The two 'New' dip rankings started being tracked in December 2026, so they fill in "
+                   "about 3 months after the others; they're only judged once they have "
+                   f"{VERDICT_MIN_TRADES}+ finished trades of their own.")
         if resolved < VERDICT_MIN_TRADES:
             st.info(verdict)
         elif verdict.startswith("✅"):
@@ -1159,6 +1162,29 @@ def _render_health_bar(scan_date, scan_ts, ml):
         st.caption(f"🩺 {line}")
 
 
+_TRACKED_LISTS = {
+    "Live 70% + ML 30%": ("blend_70",
+        "Your normal top 15 (above) uses only the live score. This list is what a **combined score** would "
+        "pick: **70% your live score + 30% the ML model's ranking** (ML only ranks stocks at least 5% below "
+        "their 90-day high). In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 trades of "
+        "₹10,000, against about ₹1,100 for the live score, mostly by losing less in weak markets. **It isn't "
+        "proven yet:** it beat the live score in only about half the weeks, so it's being tracked on new data."),
+    "New: weighted": ("dip_weighted",
+        "A **new dip ranking** (Dec 2026) that adds up 29 inputs with weights learned from 10 years of "
+        "point-in-time data (2016–2026). Among stocks at least 5% below their 90-day high it prefers "
+        "**pullbacks in stocks still in an uptrend**: above their 200-day average, not far below their "
+        "52-week high, in a strong sector. Tested year by year on years it never learned from (2018 – Sep "
+        "2026): about ₹18,400 per 100 trades of ₹10,000, against ₹10,800 for the live score. **Not proven:** "
+        "it lost slightly in 2025–26, so it failed the pass bar and is only being tracked."),
+    "New: trees": ("dip_trees",
+        "A **new dip ranking** (Dec 2026) using a small tree model (like ML-2) on the same 29 inputs plus "
+        "3 market-wide ones (market's 20-day move and swings, share of stocks above their 200-day average), "
+        "trained on 10 years of point-in-time data. Tested year by year on unseen years (2018 – Sep 2026): "
+        "about ₹18,300 per 100 trades of ₹10,000, against ₹10,800 for the live score. **Not proven:** it "
+        "lost badly in 2018, so it failed the pass bar and is only being tracked."),
+}
+
+
 def _render_combined_picks(scan_date, signals_df, ml=None):
     """
     Read-only view of the Live 70% + ML-2 30% top 15 next to the Shortlist.
@@ -1166,41 +1192,49 @@ def _render_combined_picks(scan_date, signals_df, ml=None):
     combining the live score with ML holds up on new data.
     """
     picks = ml["picks"] if ml is not None else _load_combined_picks(str(scan_date))
-    combo = picks[picks["variant"] == "blend_70"].sort_values("rank") if not picks.empty else picks
-    st.caption(
-        "Your normal top 15 (above) uses only the live score. This list is what a "
-        "**combined score** would pick: **70% your live score + 30% the ML model's "
-        "ranking** (ML only ranks stocks at least 5% below their 90-day high). "
-        "In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 "
-        "trades of ₹10,000, against about ₹1,100 for the live score, mostly by "
-        "losing less in weak markets. **It isn't proven yet:** it beat the live "
-        "score in only about half the weeks, so it's being tracked on new data."
-    )
+    _which = st.segmented_control(
+        "Tracked list", list(_TRACKED_LISTS), default="Live 70% + ML 30%", key="tracked_list_choice",
+        help="Alternative rankings recorded after every full scan and compared on new data. "
+             "None of them changes your Shortlist.") or "Live 70% + ML 30%"
+    variant, about = _TRACKED_LISTS[_which]
+    combo = picks[picks["variant"] == variant].sort_values("rank") if not picks.empty else picks
+    st.caption(about)
     if combo.empty:
         if ml is not None and ml["status"] == "computing":
             st.info("⏳ Working these out in the background - this fills in by itself in a minute or two.")
+        elif variant != "blend_70" and not picks.empty:
+            st.info("Not recorded for this scan: the new dip rankings are recorded from the next full scan on.")
         else:
             st.info(
-                "No combined picks recorded for this scan. They're worked out in the "
+                "No picks recorded for this scan. They're worked out in the "
                 "background after each full scan of all stocks."
             )
         return
     shortlist_set = set(signals_df["ticker"]) if not signals_df.empty else set()
     combo = combo.copy()
-    combo["ml_rank"] = (combo["score"] - 0.7 * combo["live_score"]) / 0.3
-    view = pd.DataFrame({
-        "#": combo["rank"].astype(int),
-        "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
-        "Combined score": combo["score"].round(1),
-        "Live score": combo["live_score"].round(1),
-        "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
-        "On your Shortlist?": ["✅ Yes" if t in shortlist_set else "🆕 Only here" for t in combo["ticker"]],
-    })
+    if variant == "blend_70":
+        combo["ml_rank"] = (combo["score"] - 0.7 * combo["live_score"]) / 0.3
+        view = pd.DataFrame({
+            "#": combo["rank"].astype(int),
+            "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
+            "Combined score": combo["score"].round(1),
+            "Live score": combo["live_score"].round(1),
+            "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
+        })
+    else:
+        view = pd.DataFrame({
+            "#": combo["rank"].astype(int),
+            "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
+            "Price": combo["close"].map(lambda v: f"₹{v:,.2f}"),
+            "+8.5% Target": combo["close"].map(lambda v: f"₹{v * GTT_TARGET_MULT:,.2f}"),
+            "Live score": combo["live_score"].round(1),
+        })
+    view["On your Shortlist?"] = ["✅ Yes" if t in shortlist_set else "🆕 Only here" for t in combo["ticker"]]
     both = int(combo["ticker"].isin(shortlist_set).sum())
     shortlist_stocks = [t for t in shortlist_set if t not in config.GOLD_SILVER_TICKERS]
     dropped = sorted(t.replace(".NS", "") for t in shortlist_stocks if t not in set(combo["ticker"]))
     st.markdown(
-        f"**{both} of {len(combo)}** combined picks are also on your Shortlist."
+        f"**{both} of {len(combo)}** of these picks are also on your Shortlist."
         + (f" On your Shortlist but **not** here: {', '.join(dropped)}." if dropped else "")
     )
     st.dataframe(view, hide_index=True, use_container_width=True)
@@ -2238,7 +2272,8 @@ with tab_shortlist:
 
             # --- Secondary sections: below the table + selected stock ----------
             st.divider()
-            with st.expander("🧪 Combined picks: live score + ML (being tested, not proven)", expanded=False):
+            with st.expander("🧪 Tracked picks: combined score and new dip rankings (being tested, not proven)",
+                             expanded=False):
                 _render_combined_picks(scan_date, signals_df, ml)
 
             with st.expander("🔬 Compare Stocks (side by side)", expanded=False):
@@ -3157,13 +3192,15 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             _vs, _vd = _load_shadow_report()
             _render_ml_verdict_card(_vd if _vd is not None else pd.DataFrame())
 
-        with st.expander("🧪 Shadow tracking: live score vs live + ML blends (fresh data)", expanded=False):
+        with st.expander("🧪 Shadow tracking: live score vs the alternatives (fresh data)", expanded=False):
             st.caption(
-                "Every full scan records four top-15 lists. Only the first one is "
+                "Every full scan records six top-15 lists. Only the first one is "
                 "shown on the Shortlist; the others are recorded in the background "
                 "so they can be compared on new data. 1) Live score (the app today). "
                 "2) Live 70% + ML-2 30%. 3) Live 50% + ML-2 50%. ML-2 ranks only "
                 "stocks at least 5% below their 90-day high. 4) Percentile scoring. "
+                "5) and 6) The new dip rankings (weighted and trees, Dec 2026, trained on "
+                "10 years of data; see ml/dip_rank.py). "
                 "Rules match the backtest: buy at the next day's open, sell at +8% "
                 "(+7.55% after charges), otherwise close after 63 trading days. One "
                 "scan per week is counted. 'Finished' trades are those whose full "

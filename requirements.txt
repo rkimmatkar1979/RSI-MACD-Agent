@@ -13,3 +13,4 @@ openpyxl
 scikit-learn
 xgboost
 joblib
+lxml

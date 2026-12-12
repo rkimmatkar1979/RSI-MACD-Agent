@@ -21,6 +21,7 @@
 10. [What has already been tested (don't re-suggest these)](#10-what-has-already-been-tested-dont-re-suggest-these)
     - [10B. ML and combined-score tests](#10b-ml-and-combined-score-tests-december-2026)
     - [10C. Current state](#10c-current-state-9-december-2026)
+    - [10D. 10-year tests and new dip rankings](#10d-10-year-tests-and-new-dip-rankings-december-2026)
 11. [Settings reference](#11-settings-reference)
 12. [Files and code map](#12-files-and-code-map)
 13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
@@ -236,7 +237,9 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 5. **Company basics** for the selected stock: 8 key numbers (market cap, P/E, P/B, EPS, ROE, debt/equity, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
 6. **Chart analysis**, full page width: a 3-month candle chart with volume, RSI, MACD and Fibonacci levels.
 7. **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
-8. **🧪 Combined picks (being tested, not proven):** the top 15 a 70/30 combined score would pick, marked ✅ if also on the Shortlist. **Read-only** (see section 10B).
+8. **🧪 Tracked picks (being tested, not proven):** a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
+   - **Live 70% + ML 30%:** the combined score (see section 10B).
+   - **New: weighted** and **New: trees:** the two new dip rankings from the 10-year tests (see section 10D), with price and +8.5% target.
 9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
 10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
 
@@ -289,14 +292,15 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - It has a live paper-trading log to check whether its predictions come true.
 
 ### 🧪 Shadow tracking (recorder; results inside the ML Predictions tab)
-- After every full scan, four top-15 lists are recorded in the background, in the database table `shadow_picks`:
+- After every full scan, six top-15 lists are recorded in the background, in the database table `shadow_picks`:
   1. **Live score**, exactly what the Shortlist shows.
   2. **Live 70% + ML-2 30%.**
   3. **Live 50% + ML-2 50%.**
   4. **Percentile scoring:** the same five parts and points, but each stock is scored by its rank against the others that day.
+  5. **New dip ranking: weighted** and 6. **New dip ranking: trees** (since December 2026; section 10D). They also fetch each stock's quarterly-results dates from Yahoo (needs the `lxml` package), which adds about a minute to the background run. If they fail, the other four lists are still recorded.
 - **ML-2** is a small tree-based model (`ml/models/shadow_ml2_trees.json`) trained on the 2022–2026 backtest to predict each dip's money result. It only ranks stocks at least 5% below their 90-day high.
 - **Why:** these versions looked promising in backtests but weren't proven. Tracking them on new data settles it.
-- **The Shortlist is not affected.** The 70/30 list is shown read-only in the Shortlist tab's "Combined picks" box.
+- **The Shortlist is not affected.** The 70/30 list and the two new rankings are shown read-only in the Shortlist tab's "Tracked picks" box. The ML tab's verdict card has a column for each; the new rankings are only judged once they have 75+ finished trades of their own (about 3 months after the others started).
 - **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
 - Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
 
@@ -497,12 +501,57 @@ Percentile scoring (rule-based) over the whole backtest:
 |---|---|
 | Live score | Current weights (MACD 30 / Swing 30 / RSI 25 / Fib 10 / Sector 5) **with the Fib direction fix**. Top 15 + Gold/Silver. Unchanged by ML. |
 | Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
-| Combined picks box | Shortlist tab, read-only: Live 70% + ML-2 30% top 15 next to the Shortlist |
-| Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
+| Tracked picks box | Shortlist tab, read-only: Live 70% + ML-2 30%, New: weighted and New: trees top 15s next to the Shortlist |
+| Shadow tracking | Records live, 70/30, 50/50, percentile and the two new dip rankings' top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
 | Running | Automatic daily scans **switched off** (`DAILY_AUTO_SCAN = False`); the owner scans by hand. Weekly backup and monthly verdict run via GitHub Actions (section 7B) |
-| Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile on the "finished" columns. Switch the Shortlist only if a combined version is clearly ahead. |
+| Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile vs the two new dip rankings on the "finished" columns. Switch the Shortlist only if one is clearly ahead. |
 
 ---
+
+## 10D. 10-year tests and new dip rankings (December 2026)
+
+**Setup:** the same trade rules as section 9, over **April 2016 – September 2026** (516 dates, about 125,000 stock-days), using only stocks really in the Nifty 100 or Midcap 150 on each date. Prices cover 92–100% of members; 27 companies have no Yahoo prices (mostly merged banks, plus collapses like DHFL and Reliance Capital), which flatters 2016–19 slightly for every version.
+
+**Pass bar (set before testing):** at least +₹2,000 per 100 trades of ₹10,000, better in **all five** two-year periods (2016–18, 2019–20, 2021–22, 2023–24, 2025–26), and a luck check of z ≥ 2.9. The usual bar is 2; it's raised because about 25 ideas had already been tried. Trades that overlap in time are grouped when working out the margin of error.
+
+### The live score over 10 years
+
+| ₹ per 100 trades of ₹10,000 | Whole period | 2016–18 | 2019–20 | 2021–22 | 2023–24 | 2025–26 |
+|---|---|---|---|---|---|---|
+| Live score top 15 (the app) | 13,806 | 15,917 | 8,806 | 13,724 | 24,627 | 3,754 |
+| 15 random dips (8%+ below 90-day high) | 13,863 | 14,818 | 5,640 | 14,667 | 23,292 | 10,059 |
+| All index stocks | 14,704 | 16,729 | 10,910 | 15,008 | 22,426 | 6,629 |
+
+- **The live score is no better than a random dip** over 10 years (−₹57 per 100 trades). Its "fewer −8% falls first" edge is small (41.8 against 42.8 per 100) and was reversed in 2025–26.
+- Among dips, the RSI part scoring goes with better results (₹16,330 against ₹13,499), and so does the sector part (₹16,693 against ₹13,588). The Fib part goes with worse results (₹12,714 against ₹14,547).
+
+### Other ideas tested
+
+| Idea | Result | Decision |
+|---|---|---|
+| Score on **4H candles** instead of daily (Jul 2024 – Aug 2026) | ₹916 against ₹1,190 per 100 trades for daily; only ~3 of 15 picks shared | Rejected: the app stays on daily candles |
+| Skip dips that **fell 4%+ on quarterly results** in the last 20 trading days | Those dips do worse (₹11,421 against ₹14,290), but skipping them from the live picks added only +₹75 | Rejected |
+| Skip stocks with **results due within 5 trading days** | −₹141 | Rejected |
+| **News vs no-news dips** (NSE company announcements) | Not tested: reading NSE's announcement archive needs a browser-style session, which was refused | Open |
+
+### New dip rankings (being tracked, not adopted)
+Two new rankings of stocks at least 5% below their 90-day high, each predicting the trade's money result from 29 inputs. The inputs are the score and its parts, dip depth, RSI, distance from the 50- and 200-day averages, volatility, volume, sector moves and quarterly-results reactions. The tree version adds 3 market-wide inputs.
+
+Each was retrained every January using only earlier years (with a 100-day gap), then tested on the following year, so every year from 2018 to September 2026 is unseen. The inputs for this test were built with the same code the app uses live (`ml/dip_rank.py`).
+
+| 2018 – Sep 2026 | Winners /100 | Fell −8% first /100 | ₹ per 100 trades | vs live score | Luck check (z) | Losing period |
+|---|---|---|---|---|---|---|
+| Live score (the app) | 65.3 | 43.4 | 10,834 | — | — | — |
+| Random dips | 64.9 | 46.5 | 8,179 | — | — | — |
+| **New: weighted** (ridge) | 67.2 | 41.3 | **18,182** | +₹7,348 | 2.62 | 2018 (−₹244), 2025–26 (−₹308) |
+| **New: trees** (shallow XGBoost) | 67.9 | 43.4 | **17,011** | +₹6,177 | 2.41 | 2018 (−₹8,209) |
+| 70% live + 30% trees | 65.8 | 42.7 | 12,904 | +₹2,070 | 1.61 | 2018 |
+
+- **Against random dips both pass the luck check** (z 3.6 and 3.7), which the live score has never done.
+- **They don't pick wilder stocks** (the weighted version's picks swing 1.84% a day against 1.96% for the live score).
+- **What they learned:** buy pullbacks in stocks still in an uptrend. That means a fair dip from the 90-day high but not far below the 52-week high, above the 200-day average, in a strong sector; stocks that fell on results do a little worse.
+- **Not adopted:** each lost in at least one period, so neither passed the bar. Both are now **shadow-tracked** (section 7) and shown in the Shortlist's "Tracked picks" box. The final models were trained on all 10 years (93,333 dip rows).
+- Retrain: `python -m ml.dip_rank --train <rows.pkl>`. The research scripts (10-year download, backtest, inputs, year-by-year test) were run outside the repo.
 
 ## 11. Settings reference
 
@@ -565,7 +614,9 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `mutual_funds.py` | Mutual Funds tab data: the full fund list from AMFI, NAVs, expense ratios, fund size, return windows, the in-process cache and background warm-up, and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
 | `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
-| `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile top 15s after each scan and checks their outcomes |
+| `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile / new dip ranking top 15s after each scan and checks their outcomes |
+| `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
+| `ml/models/dip_rank_weighted.json`, `dip_rank_trees.json` (+ `_meta.json`) | The new rankings' trained models |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
 | `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |
 | `requirements.txt` | Python packages |

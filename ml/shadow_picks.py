@@ -9,6 +9,9 @@ Variants logged every scan (top SHORTLIST_MAX_SIZE each):
   blend_70    70% live score + 30% ML-2 rank, among stocks in a dip
   percentile  same five parts/weights as live, each scored by its rank vs
               all other stocks that day instead of fixed cut-offs
+  dip_weighted  new dip ranking (Dec 2026), weighted inputs - see ml/dip_rank.py
+  dip_trees_eps new dip ranking (Dec 2026), shallow trees + earnings surprise - see ml/dip_rank.py
+                (replaced the plain "dip_trees" version on 12 Dec 2026, before it had any finished trades)
 
 ML-2 is a shallow XGBoost model (ml/models/shadow_ml2_trees.json) trained on
 the Dec 2022 - Sep 2026 point-in-time backtest to predict each dip's money
@@ -46,7 +49,11 @@ VARIANTS = {
     "blend_70": "Live 70% + ML-2 30%",
     "blend_50": "Live 50% + ML-2 50%",
     "percentile": "Percentile scoring",
+    "dip_weighted": "New dip ranking: weighted (10y)",
+    "dip_trees_eps": "New dip ranking: trees + earnings surprise (10y)",
 }
+NEW_RANKINGS = ("dip_weighted", "dip_trees_eps")
+_FRAMES = {}   # ticker -> daily OHLCV of the latest build_snapshot() (for the new dip rankings)
 
 
 def _price_features(df):
@@ -87,6 +94,7 @@ def _analyze(ticker):
         a = dict(a)
         a.update(_price_features(df))
         a["scan_date"] = str(df.index[-1].date())
+        a["_frame"] = df
         return a
     except Exception as e:
         print(f"[shadow_picks] skipped {ticker}: {e}")
@@ -94,7 +102,11 @@ def _analyze(ticker):
 
 
 def build_snapshot(tickers=None):
-    """Analyze + score every ticker today; returns a DataFrame with live score and ML features."""
+    """
+    Analyze + score every ticker today; returns a DataFrame with live score and ML features.
+    Each stock's price history is kept in _FRAMES for the new dip rankings
+    (one run at a time - see _run_lock).
+    """
     tickers = tickers or config.SCAN_UNIVERSE
     with ThreadPoolExecutor(max_workers=config.SCAN_MAX_WORKERS) as ex:
         results = [a for a in ex.map(_analyze, tickers) if a is not None]
@@ -105,11 +117,14 @@ def build_snapshot(tickers=None):
         sec.setdefault(a["sector"], []).append(a["return_nd"])
     sec = {k: sum(v) / len(v) for k, v in sec.items()}
     rows = []
+    frames = {}
     for a in results:
+        frames[a["ticker"]] = a.pop("_frame")
         score, _, br = score_setup(a, sec[a["sector"]])
         rows.append({**a, "live": score, "sector10": sec[a["sector"]],
                      "rsi_pts": br["rsi"], "macd_pts": br["macd"], "fib_pts": br["fib"],
-                     "sector_pts": br["sector"]})
+                     "sector_pts": br["sector"],
+                     **{f"p_{k}": v for k, v in br.items()}})
     d = pd.DataFrame(rows)
     d = d[~d["ticker"].isin(config.GOLD_SILVER_TICKERS)].reset_index(drop=True)
     hs = d["macd_hist_scale"].replace(0, np.nan)
@@ -120,7 +135,30 @@ def build_snapshot(tickers=None):
     d["off_high"] = 1 - d["close"] / d["fib_high"]
     d["track"] = d["median_up_swing_pct"]
     d["fib_support"] = ((d["fib_distance_pct"] <= config.FIB_PROXIMITY_PCT) & d["fib_low_before_high"]).astype(float)
+    _FRAMES.clear()
+    _FRAMES.update({t: f for t, f in frames.items() if t not in config.GOLD_SILVER_TICKERS})
     return d
+
+
+def _new_rankings(d):
+    """
+    Top N of the two new dip rankings (ml/dip_rank.py). Failures here never
+    stop the other lists being logged: they just return nothing.
+    """
+    try:
+        from ml import dip_rank
+        frames = {t: _FRAMES[t] for t in d["ticker"] if t in _FRAMES}
+        dates = dip_rank.fetch_results_dates(list(frames))
+        x = dip_rank.predict(dip_rank.build_inputs(d[["ticker", "sector", "live", "close", "p_fib", "p_rsi",
+                                                        "p_macd", "p_swing", "p_sector"]], frames, dates))
+        n = config.SHORTLIST_MAX_SIZE
+        return {v: x.dropna(subset=[v]).assign(shadow_score=lambda t, v=v: t[v]).nlargest(n, "shadow_score")
+                for v in NEW_RANKINGS}
+    except Exception as e:
+        import traceback
+        print(f"[shadow_picks] new dip rankings skipped: {e}")
+        traceback.print_exc()
+        return {}
 
 
 def _ml_rank(d):
@@ -168,6 +206,7 @@ def pick_variants(d, return_ranked=False):
            "blend_70": pool.assign(shadow_score=0.7 * pool["live"] + 0.3 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "blend_50": pool.assign(shadow_score=0.5 * pool["live"] + 0.5 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "percentile": d.assign(shadow_score=_percentile_score(d)).nlargest(n, "shadow_score")}
+    out.update(_new_rankings(d))
     return (out, d) if return_ranked else out
 
 
@@ -308,7 +347,8 @@ _run_lock = threading.Lock()
 VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict judges anything
 VERDICT_GOAL_TRADES = 100
 DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
-VERDICT_NAMES = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50"}
+VERDICT_NAMES = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50",
+                 "dip_weighted": "New: weighted", "dip_trees_eps": "New: trees + surprise"}
 
 
 def verdict_numbers(detail):
@@ -329,18 +369,20 @@ def verdict_numbers(detail):
 
 def verdict_text(nums):
     """(resolved_count, plain-language verdict) for verdict_numbers() output."""
-    resolved = min(x["n"] for x in nums.values())
+    # The new rankings started later (Dec 2026); the count follows the original lists.
+    resolved = min(x["n"] for v, x in nums.items() if v not in NEW_RANKINGS)
     if resolved < VERDICT_MIN_TRADES:
         return resolved, (f"⏳ Collecting data (need {VERDICT_MIN_TRADES}+ finished trades). "
                           "A trade finishes 63 trading days (about 3 months) after its scan.")
     live = nums["live"]
-    winners = [VERDICT_NAMES[v] for v in ("blend_70", "blend_50")
-               if nums[v]["rs_per_100"] > live["rs_per_100"] and nums[v]["deep_per_100"] < live["deep_per_100"]]
+    winners = [VERDICT_NAMES[v] for v in ("blend_70", "blend_50") + NEW_RANKINGS
+               if nums[v]["n"] >= VERDICT_MIN_TRADES
+               and nums[v]["rs_per_100"] > live["rs_per_100"] and nums[v]["deep_per_100"] < live["deep_per_100"]]
     if winners:
         return resolved, (f"✅ {' and '.join(winners)} beat{'s' if len(winners) == 1 else ''} the live score on "
                           "BOTH net profit and fewer deep losers. Worth considering - but check it holds as "
                           "more trades finish.")
-    return resolved, ("❌ Neither blend beats the live score on BOTH net profit and fewer deep losers. "
+    return resolved, ("❌ No other list beats the live score on BOTH net profit and fewer deep losers. "
                       "Keep using the live score alone.")
 
 

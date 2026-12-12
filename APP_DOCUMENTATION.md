@@ -21,6 +21,7 @@
 10. [What has already been tested (don't re-suggest these)](#10-what-has-already-been-tested-dont-re-suggest-these)
     - [10B. ML and combined-score tests](#10b-ml-and-combined-score-tests-december-2026)
     - [10C. Current state](#10c-current-state-9-december-2026)
+    - [10D. 10-year tests and new dip rankings](#10d-10-year-tests-and-new-dip-rankings-december-2026)
 11. [Settings reference](#11-settings-reference)
 12. [Files and code map](#12-files-and-code-map)
 13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
@@ -219,6 +220,7 @@ Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the
 Laid out for quick daily use, including on a phone. Top to bottom:
 
 1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
+   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by Combined #, then score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
@@ -228,19 +230,57 @@ Laid out for quick daily use, including on a phone. Top to bottom:
    - **Row order:** pinned ⭐ stocks first, then by Combined #. Stocks with no combined position come last, by live score. **This only changes the order. Which 15 stocks are on the shortlist is still decided by the live score alone.**
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
    - Header `<Ticker> (<Sector>) — Live Score <X>/100`, the ☆ Pin button, and the stock's combined score, ML rank and whether it's in the combined top 15.
+   - A blue **"📰 Why it dropped (AI, from recent news)"** line: one sentence on whether the fall looks like company news, the whole sector falling, or no clear reason (broad market). Written by the LLM once per scan for all shortlisted stocks on a background thread, from each stock's recent headlines plus its distance from the 90-day and 52-week highs and its sector's 10-day move. Hidden when no LLM key is set or the call fails. **Information only: it never changes a score or the shortlist.**
    - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
    - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
    - Nearest Fib, 52W High, Vol vs 20D Avg, Buy % / Sell %, Sector Trend (10D), then the plain-word reasons.
 5. **Company basics** for the selected stock: 8 key numbers (market cap, P/E, P/B, EPS, ROE, debt/equity, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
 6. **Chart analysis**, full page width: a 3-month candle chart with volume, RSI, MACD and Fibonacci levels.
 7. **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
-8. **🧪 Combined picks (being tested, not proven):** the top 15 a 70/30 combined score would pick, marked ✅ if also on the Shortlist. **Read-only** (see section 10B).
+8. **🧪 Tracked picks (being tested, not proven):** a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
+   - **Live 70% + ML 30%:** the combined score (see section 10B).
+   - **New: weighted** and **New: trees + surprise:** the two new dip rankings from the 10-year tests (see section 10D), with price and +8.5% target.
 9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
 10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
 
-- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values arrive, then stops. The selected stock stays selected even when the rows re-sort.
+- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values (and the 📰 "Why it dropped" lines) arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
 - **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
+
+### 💰 Mutual Funds tab (everyone sees it)
+Completely separate from the stock screen: nothing here touches the score or the Shortlist. Direct plan, growth option only.
+
+- **Two views:** 📈 **Mutual funds**, with a category picker (Large Cap, Large & Mid Cap, Flexi Cap, Multi Cap, Mid Cap, Small Cap, Focused, Value / Contra, ELSS (Tax Saver), Index (Nifty 50), Aggressive Hybrid, Balanced Advantage), and 💧 **Liquid funds** as their own category.
+- **Every fund, not a hand-picked few:** the list is every open-ended, direct-plan, growth-option fund in each category, read daily from AMFI's official scheme list (`NAVAll.txt`), about 460 funds in all (e.g. 34 large cap, 46 flexi cap, 48 liquid). Sorted **biggest first** (fund size in ₹ crore), so the well-known funds are at the top. A **🔍 Find a fund** box narrows the table. Sectoral/thematic funds aren't included.
+- **Side-by-side table:** fund size, returns over 1M / 6M / 1Y / 3Y CAGR / 5Y CAGR (liquid funds: 7D / 1M / 3M scaled to a yearly rate, plus 1Y), expense ratio, exit load and NAV date. The best value in each column (across the whole category) is shaded green.
+- **📱 Card view (phone-friendly)** switch: one card per fund instead of the wide table (the first 15, the rest behind "Show all"). It starts out matching the Shortlist's card-view choice. The calculator results and the Portfolio Analyzer tables switch too.
+- **Calculator: "which fund leaves you with the most money?"** Enter a lump sum or a monthly SIP and how long you'll hold (liquid funds: lump sum, in days). Every fund is ranked by the ₹ you'd get back after exit load, and the winner and its lead over second place are shown.
+  - Example: ₹1,00,000 lump sum for 3 years in Large Cap → the top fund projects about ₹1.5 lakh.
+  - **Projection** = the fund's own past yearly return carried forward: 5-year CAGR for holds of 3 years or more (3-year if the fund is younger), 3-year CAGR for shorter holds, 1-year for liquid funds. **Past returns don't guarantee future ones** - it's a comparison, not a promise.
+  - **Expense ratio** is not subtracted again: it is already taken out of the daily NAV, so past returns include it.
+  - **Exit load** is charged on units sold inside their load period. In a SIP, each instalment has its own holding period.
+  - **ELSS** shows as locked when held under 3 years (each SIP instalment has its own 3-year lock-in).
+  - **Not included:** tax on gains and stamp duty.
+  - Equity funds under 3 years old aren't projected ("Too new to project"): one good year says little.
+- **Data:** fund list from AMFI (cached 24 hours); NAVs from AMFI via `api.mfapi.in` (last 5 years, cached 6 hours); expense ratios and fund size from Kuvera's data via `mf.captnemo.in` (cached 24 hours). **Exit loads:** no free source has them. 64 funds (the biggest ~5 in each category) were checked by hand against their fund pages (`config.MUTUAL_FUNDS`, Dec 2026), including SBI's newer 0.25% / 0.10% tiers and the share of units some funds let go free each year ("first 10% of units free"; the calculator ignores that allowance, to stay on the safe side). Every other fund shows its category's usual load marked "~ … (typical)" (`config.MF_TYPICAL_EXIT_LOAD`: 1% within a year for active equity and hybrid funds, nil for Nifty 50 index funds; liquid funds all share SEBI's fixed load, so theirs is exact).
+- **Speed:** each category is saved in the database (table `mf_category_data`) after it loads, so the tabs open instantly, even after the app restarts. A saved copy older than 6 hours is shown straight away and refreshed in the background (a copy is only replaced when at least 80% of its NAVs came through). Only a category never loaded before waits for the download (about 10-30 seconds). `python daily_job.py funds` refreshes every category by hand; nothing schedules it.
+
+### 🧭 Portfolio Analyzer tab (everyone sees it; after ML Predictions)
+A check-up for the mutual funds someone already holds, and where their next money should go. Also separate from the stock screen. A rule-based guide using past returns, not advice from a SEBI-registered adviser.
+
+1. **Your funds:** an editable table. Pick each fund from the full list (about 460 funds, A–Z; or "Other <category> fund" for one not listed, which still counts in the mix) and enter today's value. A fund under its category's record length shows "ℹ️ too new to judge"; a small one "ℹ️ small fund".
+2. **Your goal and next investment:** how much ups and downs you can live with (🛡️ Safe / ⚖️ Balanced / 🚀 Aggressive), when you'll need the money, an optional "save tax under 80C" tick, and the next monthly SIP or one-time amount. **💾 Save my portfolio** keeps all of it per user (table `mf_portfolios`), so it reloads next time.
+3. **Check-up:** portfolio value, share in equity, average expense ratio, yearly fees in ₹, average past return; a **mix vs target** chart; and each fund marked ✅ fine or ⚠️ **lagging** (2%+ a year behind the best fund in its category) / **costly** (expense ratio 0.30%+ above the cheapest).
+4. **What to invest in next:** the amount split across funds, e.g. *₹20,000 SIP → ₹4,100 Axis Liquid, ₹10,500 HDFC Flexi Cap, ₹5,400 HDFC Mid Cap*. Money goes to the parts furthest below target, so the mix is fixed by adding, not selling. A fund already held is reused when it's doing fine; otherwise the best fund on the list for that part.
+5. **Course of action:** numbered steps, e.g. build a liquid-fund safety cushion, pause new money into an over-weight part, too many funds in one part, weak funds to stop SIPs in (with the exit-load and tax reminder before moving money), ELSS lock-in, too much equity for a short goal.
+   - **🔗 What your funds actually own:** each pair of funds with its **overlap** (how much of the two funds' money sits in the same companies; 🔴 50%+ mostly the same, 🟡 30%+ some overlap, 🟢 different) and the biggest shared companies, plus **Where your money really goes**: the 10 biggest companies across all your funds in ₹ and % of the portfolio. Two funds sharing 50%+, or one company being 8%+ of your money through 2+ funds, also adds a step to the course of action. Example: SBI Large Cap and UTI Nifty 50 Index share about 52%, so owning both adds little spread. Holdings come from the fund houses' monthly disclosures via Capital Friends' open data (CC BY 4.0, credited under the table; `mf_holdings.py`, cached 24 hours). Funds it doesn't cover are listed.
+6. **🤖 AI review** (button): the LLM explains the check-up in plain words. It is given only the numbers and plan above and told not to name other funds or promise returns; it doesn't change the plan.
+
+**The rules** (`mf_portfolio.py`):
+- Five parts: Liquid (safety), Large cap (core: large-cap + Nifty 50 index), Flexi / ELSS, Mid cap, Small cap.
+- Targets for money kept 3+ years: Safe 20/45/25/10/0, Balanced 10/35/25/18/12, Aggressive 5/25/25/25/20 (%, in that order). Needed within 1 year: all liquid. Within 3 years: 50% liquid, 35% large cap, 15% flexi (and no ELSS, because of its 3-year lock-in).
+- Pieces under ₹500 are folded into the biggest piece.
+- Not included: tax on gains, other savings (FDs, PF, stocks).
 
 ### 🎯 Custom Analysis tab (admins, or everyone when login is off)
 Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
@@ -252,14 +292,15 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
 - It has a live paper-trading log to check whether its predictions come true.
 
 ### 🧪 Shadow tracking (recorder; results inside the ML Predictions tab)
-- After every full scan, four top-15 lists are recorded in the background, in the database table `shadow_picks`:
+- After every full scan, six top-15 lists are recorded in the background, in the database table `shadow_picks`:
   1. **Live score**, exactly what the Shortlist shows.
   2. **Live 70% + ML-2 30%.**
   3. **Live 50% + ML-2 50%.**
   4. **Percentile scoring:** the same five parts and points, but each stock is scored by its rank against the others that day.
+  5. **New dip ranking: weighted** and 6. **New dip ranking: trees + earnings surprise** (since December 2026; section 10D). They also fetch each stock's quarterly-results dates and earnings surprises from Yahoo (needs the `lxml` package), which adds about a minute to the background run. If they fail, the other four lists are still recorded.
 - **ML-2** is a small tree-based model (`ml/models/shadow_ml2_trees.json`) trained on the 2022–2026 backtest to predict each dip's money result. It only ranks stocks at least 5% below their 90-day high.
 - **Why:** these versions looked promising in backtests but weren't proven. Tracking them on new data settles it.
-- **The Shortlist is not affected.** The 70/30 list is shown read-only in the Shortlist tab's "Combined picks" box.
+- **The Shortlist is not affected.** The 70/30 list and the two new rankings are shown read-only in the Shortlist tab's "Tracked picks" box. The ML tab's verdict card has a column for each; the new rankings are only judged once they have 75+ finished trades of their own (about 3 months after the others started).
 - **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
 - Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
 
@@ -460,12 +501,60 @@ Percentile scoring (rule-based) over the whole backtest:
 |---|---|
 | Live score | Current weights (MACD 30 / Swing 30 / RSI 25 / Fib 10 / Sector 5) **with the Fib direction fix**. Top 15 + Gold/Silver. Unchanged by ML. |
 | Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
-| Combined picks box | Shortlist tab, read-only: Live 70% + ML-2 30% top 15 next to the Shortlist |
-| Shadow tracking | Records live, 70/30, 50/50 and percentile top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
+| Tracked picks box | Shortlist tab, read-only: Live 70% + ML-2 30%, New: weighted and New: trees + surprise top 15s next to the Shortlist |
+| Shadow tracking | Records live, 70/30, 50/50, percentile and the two new dip rankings' top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
 | Running | Automatic daily scans **switched off** (`DAILY_AUTO_SCAN = False`); the owner scans by hand. Weekly backup and monthly verdict run via GitHub Actions (section 7B) |
-| Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile on the "finished" columns. Switch the Shortlist only if a combined version is clearly ahead. |
+| Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile vs the two new dip rankings on the "finished" columns. Switch the Shortlist only if one is clearly ahead. |
 
 ---
+
+## 10D. 10-year tests and new dip rankings (December 2026)
+
+**Setup:** the same trade rules as section 9, over **April 2016 – September 2026** (516 dates, about 125,000 stock-days), using only stocks really in the Nifty 100 or Midcap 150 on each date. Prices cover 92–100% of members; 27 companies have no Yahoo prices (mostly merged banks, plus collapses like DHFL and Reliance Capital), which flatters 2016–19 slightly for every version.
+
+**Pass bar (set before testing):** at least +₹2,000 per 100 trades of ₹10,000, better in **all five** two-year periods (2016–18, 2019–20, 2021–22, 2023–24, 2025–26), and a luck check of z ≥ 2.9. The usual bar is 2; it's raised because about 25 ideas had already been tried. Trades that overlap in time are grouped when working out the margin of error.
+
+### The live score over 10 years
+
+| ₹ per 100 trades of ₹10,000 | Whole period | 2016–18 | 2019–20 | 2021–22 | 2023–24 | 2025–26 |
+|---|---|---|---|---|---|---|
+| Live score top 15 (the app) | 13,806 | 15,917 | 8,806 | 13,724 | 24,627 | 3,754 |
+| 15 random dips (8%+ below 90-day high) | 13,863 | 14,818 | 5,640 | 14,667 | 23,292 | 10,059 |
+| All index stocks | 14,704 | 16,729 | 10,910 | 15,008 | 22,426 | 6,629 |
+
+- **The live score is no better than a random dip** over 10 years (−₹57 per 100 trades). Its "fewer −8% falls first" edge is small (41.8 against 42.8 per 100) and was reversed in 2025–26.
+- Among dips, the RSI part scoring goes with better results (₹16,330 against ₹13,499), and so does the sector part (₹16,693 against ₹13,588). The Fib part goes with worse results (₹12,714 against ₹14,547).
+
+### Other ideas tested
+
+| Idea | Result | Decision |
+|---|---|---|
+| Score on **4H candles** instead of daily (Jul 2024 – Aug 2026) | ₹916 against ₹1,190 per 100 trades for daily; only ~3 of 15 picks shared | Rejected: the app stays on daily candles |
+| Skip dips that **fell 4%+ on quarterly results** in the last 20 trading days | Those dips do worse (₹11,421 against ₹14,290), but skipping them from the live picks added only +₹75 | Rejected |
+| Skip stocks with **results due within 5 trading days** | −₹141 | Rejected |
+| **News vs no-news dips** (NSE company announcements) | Not tested: reading NSE's announcement archive needs a browser-style session, which was refused | Open |
+| **Both new rankings averaged 50/50** | ₹17,036 per 100 trades (+₹6,202 vs live), lost in 2018; no better than the weighted ranking alone | Rejected |
+| **Earnings surprise** (reported EPS vs forecast, Yahoo, ~99% coverage since 2017) added to the rankings | Among dips, a **beat** made ₹17,499 per 100 trades against ₹13,279 after a **miss**; EPS growth made no difference. Added to the tree ranking: +₹1,459, better in all five periods. Added to the weighted ranking: −₹1,403 | **Tree ranking now uses it** (tracked, not adopted) |
+
+### New dip rankings (being tracked, not adopted)
+Two new rankings of stocks at least 5% below their 90-day high, each predicting the trade's money result from 29 inputs. The inputs are the score and its parts, dip depth, RSI, distance from the 50- and 200-day averages, volatility, volume, sector moves and quarterly-results reactions. The tree version adds 3 market-wide inputs.
+
+Each was retrained every January using only earlier years (with a 100-day gap), then tested on the following year, so every year from 2018 to September 2026 is unseen. The inputs for this test were built with the same code the app uses live (`ml/dip_rank.py`).
+
+| 2018 – Sep 2026 | Winners /100 | Fell −8% first /100 | ₹ per 100 trades | vs live score | Luck check (z) | Losing period |
+|---|---|---|---|---|---|---|
+| Live score (the app) | 65.3 | 43.4 | 10,834 | — | — | — |
+| Random dips | 64.9 | 46.5 | 8,179 | — | — | — |
+| **New: weighted** (ridge) | 67.2 | 41.3 | **18,182** | +₹7,348 | 2.62 | 2018 (−₹244), 2025–26 (−₹308) |
+| New: trees (shallow XGBoost), first version | 67.9 | 43.4 | 17,011 | +₹6,177 | 2.41 | 2018 (−₹8,209) |
+| **New: trees + earnings surprise** (tracked since 12 Dec 2026) | 69.2 | 42.5 | **18,470** | +₹7,636 | **3.26** | 2018 (−₹5,073) |
+| 70% live + 30% trees | 65.8 | 42.7 | 12,904 | +₹2,070 | 1.61 | 2018 |
+
+- **Against random dips both pass the luck check** (z 3.6 and 3.7), which the live score has never done. **Trees + surprise is the first version to clear the strict luck check against the live score itself** (z 3.26); it fails only because of 2018, whose model had just ~1½ years of training data.
+- **They don't pick wilder stocks** (the weighted version's picks swing 1.84% a day against 1.96% for the live score).
+- **What they learned:** buy pullbacks in stocks still in an uptrend. That means a fair dip from the 90-day high but not far below the 52-week high, above the 200-day average, in a strong sector; stocks that fell on results do a little worse.
+- **Not adopted:** each lost in at least one period, so neither passed the bar. The weighted version and trees + surprise are **shadow-tracked** (section 7) and shown in the Shortlist's "Tracked picks" box. Trees + surprise replaced the plain tree version on 12 December 2026, before it had any finished trades. The final models were trained on all 10 years (93,333 dip rows); the surprise inputs live match the tested ones exactly.
+- Retrain: `python -m ml.dip_rank --train <rows.pkl>`. The research scripts (10-year download, backtest, inputs, year-by-year test) were run outside the repo.
 
 ## 11. Settings reference
 
@@ -500,6 +589,12 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `AUTO_SCAN_FALLBACK_AFTER` (scheduler.py) | 18:00 IST | Page-load auto-scan only after this time (when the switch is on) |
 | `FETCH_ATTEMPTS` (ta_engine.py) | 2 | Download tries per stock |
 | `RESULTS_WARN_DAYS` / `SECTOR_CROWD_MIN` (app.py) | 7 / 4 | Heads-up: results within 7 days; 4+ stocks in one sector |
+| `MUTUAL_FUNDS` | 64 funds | Funds whose exit loads were checked by hand (AMFI scheme code, name, exit-load tiers); also the fallback fund list if AMFI can't be reached |
+| `MF_TYPICAL_EXIT_LOAD` | 1% within 1 year; nil for Nifty 50 index; SEBI liquid tiers | Exit load assumed for funds not checked by hand (shown as "typical") |
+| `MF_UNIVERSE_CACHE_TTL` | 24 h | How long AMFI's fund list is cached |
+| `MIN_SIZE_CR` / `MIN_SIZE_CR_LIQUID` (mf_portfolio.py) | ₹1,000 Cr / ₹5,000 Cr | Smallest fund the Portfolio Analyzer recommends or uses as "best in category" |
+| `LIQUID_FUND_EXIT_LOAD` / `MF_EXIT_LOADS_CHECKED` | SEBI 6-day tiers / "Dec 2026" | Liquid-fund exit load and when the hand-typed exit loads were last checked |
+| `MF_NAV_CACHE_TTL` / `MF_DETAILS_CACHE_TTL` | 6 h / 24 h | How long fund NAVs and expense ratios are cached |
 
 ---
 
@@ -517,9 +612,14 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
 | `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
+| `mf_portfolio.py` | Portfolio Analyzer rules: mix vs target, weak/costly fund checks, next-investment split, course of action, and the text summary sent to the AI |
+| `mf_holdings.py` | What each fund owns (Capital Friends' monthly disclosure data), the overlap between fund pairs, the look-through to companies, and the overlap warnings for the course of action |
+| `mutual_funds.py` | Mutual Funds tab data: the full fund list from AMFI, NAVs, expense ratios, fund size, return windows, the in-process cache and background warm-up, and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
 | `audit_universe.py` | One-off check of every ticker: Yahoo download, sector mapping, non-null ML-2 features. Last run 8 Dec 2026: all 252 OK |
 | `ml/` | The separate, experimental ML model (not used by the score) |
-| `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile top 15s after each scan and checks their outcomes |
+| `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile / new dip ranking top 15s after each scan and checks their outcomes |
+| `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
+| `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
 | `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |
 | `requirements.txt` | Python packages |
@@ -536,6 +636,10 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **Price data depends on Yahoo Finance**, which sometimes drops tickers after corporate actions (for example TATAMOTORS.NS no longer returns data).
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
 - **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
+- **Portfolio Analyzer** recommends only established funds (₹1,000 Cr+, ₹5,000 Cr+ for liquid, with a 5-year record where the category has enough such funds). It judges funds on past returns, which can change, and doesn't know about tax, the person's other savings, or when each unit was bought (so exit loads on moving money are a reminder, not a calculation).
+- **"Why it dropped"** is the LLM's reading of recent headlines and price numbers. Yahoo's news can be thin or down, in which case it says "No clear company news". Treat it as a hint, not a fact.
+- **Fund overlap** uses last month's disclosed holdings, so it lags real portfolios by a few weeks.
+- **Mutual fund exit loads:** only 64 of the biggest funds were checked by hand; the rest show a typical value for their category, which can be wrong for a particular fund. The hand-checked ones can also go stale; re-check them now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—". A few new funds have no expense ratio or size in Kuvera's data, so they sort last.
 - **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.
 
 ---

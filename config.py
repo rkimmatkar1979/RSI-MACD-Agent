@@ -48,7 +48,7 @@ def _get_setting(key, default=""):
 # ---------------------------------------------------------------------------
 APP_TITLE = "SwingEdge"
 APP_PAGE_ICON = "📈"
-APP_SUBTITLE = "Nifty 100 Swing Trading Agent"
+APP_SUBTITLE = "Nifty 100 + Midcap 150 Swing Trading Agent"
 APP_TAGLINE = (
     "Mathematical screening (RSI, MACD, Fibonacci retracements) "
     "+ Grok AI commentary, tuned for 3-month swing setups."
@@ -573,3 +573,145 @@ SECTOR_MAP = {
     "MEESHO.NS": "Consumer Services",
     "VAML.NS": "Metals & Mining",
 }
+
+# ---------------------------------------------------------------------------
+# Mutual Funds Tab
+# ---------------------------------------------------------------------------
+# Curated Direct-Plan / Growth-option funds per category, compared on
+# returns (computed live from AMFI NAV history via api.mfapi.in), expense
+# ratio (live, via the mf.captnemo.in mirror of Kuvera's fund data) and
+# exit load (NOT available from any free API - hand-maintained below).
+#
+# Exit load format: list of (max_holding_days, load_pct) tiers, checked in
+# order - the first tier whose max_holding_days >= the holding period
+# applies; beyond the last tier the load is nil. [] means no exit load.
+# Several funds waive the load on the first 10% (some 8-30%) of units;
+# "free_pct" records that for display, but the calculator ignores it
+# (conservative: assumes everything sold pays the load).
+#
+# EXIT LOADS LAST CHECKED: Dec 2026 (AMC pages / factsheets / distributors).
+# AMCs change these - re-verify against each scheme's SID/KIM periodically.
+MF_EXIT_LOADS_CHECKED = "Dec 2026"
+
+# SEBI-mandated uniform graded exit load for every liquid fund:
+# day 1 0.0070%, day 2 0.0065%, ... day 6 0.0045%, day 7 onwards nil.
+LIQUID_FUND_EXIT_LOAD = [
+    (1, 0.0070), (2, 0.0065), (3, 0.0060), (4, 0.0055), (5, 0.0050), (6, 0.0045),
+]
+_EQ_1Y = [(365, 1.0)]
+# SBI's equity funds since Sep 2025: 0.25% within 30 days, 0.10% from 31-90 days.
+_SBI_EQ = [(30, 0.25), (90, 0.10)]
+
+# Typical exit load per category, used for funds whose exit load hasn't
+# been checked by hand (shown with "~" and "typical" in the app). Most
+# active equity and hybrid funds charge 1% if sold within a year; most
+# Nifty 50 index funds charge nothing or a tiny amount for a few days.
+MF_TYPICAL_EXIT_LOAD = {
+    "Index (Nifty 50)": [],
+    "Liquid": LIQUID_FUND_EXIT_LOAD,   # SEBI-mandated, same for every liquid fund
+    "_default": _EQ_1Y,
+}
+
+# The fund list itself comes from AMFI's daily list of every scheme
+# (mutual_funds.load_universe): every direct-plan growth option in the
+# categories below. The funds here are the ones whose exit loads were
+# checked by hand; they're also the fallback list if AMFI can't be reached.
+# Category -> list of funds. "code" is the AMFI scheme code (api.mfapi.in).
+MUTUAL_FUNDS = {
+    "Large Cap": [
+        {"code": 120586, "name": "ICICI Prudential Large Cap Fund", "exit_load": [(30, 1.0)]},
+        {"code": 118632, "name": "Nippon India Large Cap Fund", "exit_load": [(7, 1.0)]},
+        {"code": 119018, "name": "HDFC Large Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 119598, "name": "SBI Large Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120465, "name": "Axis Large Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 118825, "name": "Mirae Asset Large Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Large & Mid Cap": [
+        {"code": 118834, "name": "Mirae Asset Large & Midcap Fund", "exit_load": _EQ_1Y},
+        {"code": 119721, "name": "SBI Large & Midcap Fund", "exit_load": [(30, 0.10)]},
+        {"code": 120158, "name": "Kotak Large & Mid Cap Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 130498, "name": "HDFC Large & Mid Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Flexi Cap": [
+        {"code": 122639, "name": "Parag Parikh Flexi Cap Fund", "exit_load": [(365, 2.0), (730, 1.0)]},
+        {"code": 118955, "name": "HDFC Flexi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120166, "name": "Kotak Flexi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120662, "name": "UTI Flexi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 148990, "name": "ICICI Prudential Flexi Cap Fund", "exit_load": [(30, 1.0)]},
+    ],
+    "Multi Cap": [
+        {"code": 118650, "name": "Nippon India Multi Cap Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 149185, "name": "Kotak Multi Cap Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 149882, "name": "SBI MultiCap Fund", "exit_load": _SBI_EQ},
+        {"code": 149368, "name": "HDFC Multi Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120599, "name": "ICICI Prudential Multi Cap Fund", "exit_load": [(30, 1.0)]},
+    ],
+    "Mid Cap": [
+        {"code": 118989, "name": "HDFC Mid Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 119775, "name": "Kotak Mid Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 118668, "name": "Nippon India Growth Mid Cap Fund", "exit_load": [(30, 1.0)]},
+        {"code": 120505, "name": "Axis Midcap Fund", "exit_load": [(91, 1.0)], "free_pct": 10},
+        {"code": 119716, "name": "SBI Midcap Fund", "exit_load": _SBI_EQ},
+    ],
+    "Small Cap": [
+        {"code": 118778, "name": "Nippon India Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 125497, "name": "SBI Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 125354, "name": "Axis Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 120828, "name": "Quant Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 130503, "name": "HDFC Small Cap Fund", "exit_load": _EQ_1Y},
+        {"code": 147946, "name": "Bandhan Small Cap Fund", "exit_load": _EQ_1Y},
+    ],
+    "Focused": [
+        {"code": 119727, "name": "SBI Focused Fund", "exit_load": _SBI_EQ},
+        {"code": 118950, "name": "HDFC Focused Fund", "exit_load": _EQ_1Y},
+        {"code": 120722, "name": "ICICI Prudential Focused Fund", "exit_load": _EQ_1Y},
+        {"code": 120468, "name": "Axis Focused Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+    ],
+    "Value / Contra": [
+        {"code": 120323, "name": "ICICI Prudential Value Fund", "exit_load": _EQ_1Y},
+        {"code": 119835, "name": "SBI Contra Fund", "exit_load": _SBI_EQ},
+        {"code": 120348, "name": "Invesco India Contra Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 151113, "name": "HSBC Value Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 118481, "name": "Bandhan Value Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+    ],
+    "Index (Nifty 50)": [
+        {"code": 120716, "name": "UTI Nifty 50 Index Fund", "exit_load": []},
+        {"code": 119063, "name": "HDFC Nifty 50 Index Fund", "exit_load": [(3, 0.25)]},
+        {"code": 120620, "name": "ICICI Prudential Nifty 50 Index Fund", "exit_load": []},
+        {"code": 149039, "name": "Navi Nifty 50 Index Fund", "exit_load": []},
+        {"code": 118741, "name": "Nippon India Index Fund - Nifty 50 Plan", "exit_load": []},
+        {"code": 118482, "name": "Bandhan Nifty 50 Index Fund", "exit_load": []},
+    ],
+    "Aggressive Hybrid": [
+        {"code": 119609, "name": "SBI Aggressive Hybrid Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 120251, "name": "ICICI Prudential Aggressive Hybrid Fund", "exit_load": _EQ_1Y, "free_pct": 30},
+        {"code": 119062, "name": "HDFC Aggressive Hybrid Fund", "exit_load": _EQ_1Y, "free_pct": 15},
+        {"code": 119019, "name": "DSP Aggressive Hybrid Fund", "exit_load": _EQ_1Y},
+        {"code": 118272, "name": "Canara Robeco Aggressive Hybrid Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+    ],
+    "Balanced Advantage": [
+        {"code": 118968, "name": "HDFC Balanced Advantage Fund", "exit_load": _EQ_1Y, "free_pct": 15},
+        {"code": 120377, "name": "ICICI Prudential Balanced Advantage Fund", "exit_load": _EQ_1Y, "free_pct": 30},
+        {"code": 149134, "name": "SBI Balanced Advantage Fund", "exit_load": _EQ_1Y, "free_pct": 10},
+        {"code": 144335, "name": "Kotak Balanced Advantage Fund", "exit_load": [(180, 1.0)], "free_pct": 8},
+    ],
+    "ELSS (Tax Saver)": [
+        # 3-year statutory lock-in per instalment instead of an exit load.
+        {"code": 135781, "name": "Mirae Asset ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 120847, "name": "Quant ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 119242, "name": "DSP ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+        {"code": 147481, "name": "Parag Parikh ELSS Tax Saver Fund", "exit_load": [], "lock_in_years": 3},
+    ],
+    "Liquid": [
+        {"code": 143269, "name": "Parag Parikh Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 119091, "name": "HDFC Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 119800, "name": "SBI Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 120197, "name": "ICICI Prudential Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+        {"code": 120389, "name": "Axis Liquid Fund", "exit_load": LIQUID_FUND_EXIT_LOAD},
+    ],
+}
+LIQUID_CATEGORY = "Liquid"
+
+MF_NAV_CACHE_TTL = 6 * 3600        # NAVs publish once a day
+MF_DETAILS_CACHE_TTL = 24 * 3600   # expense ratios update monthly
+MF_UNIVERSE_CACHE_TTL = 24 * 3600  # AMFI's list of all schemes

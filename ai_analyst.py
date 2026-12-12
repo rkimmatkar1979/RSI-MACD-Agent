@@ -21,6 +21,9 @@ import db_handler
 import fundamentals
 from ta_engine import fetch_news
 
+# Used when the configured Groq model has been retired (see _call_llm).
+FALLBACK_MODEL = "openai/gpt-oss-120b"
+
 TRADING_ANALYST_SYSTEM_PROMPT = (
     "You are an expert quantitative swing-trading analyst covering "
     "Indian equity markets (NSE). You write concise, specific, "
@@ -315,6 +318,16 @@ def _call_llm(prompt, system_message):
         json=payload,
         timeout=config.LLM_TIMEOUT_SECONDS,
     )
+    # Providers retire models (Groq dropped llama-3.3-70b-versatile). If an old
+    # LLM_MODEL setting points at one, retry once with the current default
+    # instead of losing every AI write-up until someone edits the secrets.
+    if (response.status_code in (400, 404) and "model" in response.text.lower()
+            and ("not_found" in response.text or "does not exist" in response.text
+                 or "decommissioned" in response.text)
+            and "groq.com" in config.LLM_API_URL and config.LLM_MODEL != FALLBACK_MODEL):
+        print(f"[ai_analyst] model {config.LLM_MODEL!r} unavailable - retrying with {FALLBACK_MODEL!r}")
+        response = requests.post(config.LLM_API_URL, headers=headers,
+                                 json={**payload, "model": FALLBACK_MODEL}, timeout=config.LLM_TIMEOUT_SECONDS)
     response.raise_for_status()
     data = response.json()
     content = data["choices"][0]["message"]["content"].strip()
@@ -335,6 +348,92 @@ def _llm_error_message(e):
     if isinstance(e, requests.exceptions.RequestException):
         return f"AI analysis unavailable: could not reach the LLM API ({e})."
     return f"AI analysis unavailable: unexpected response format from LLM API ({e})."
+
+
+PORTFOLIO_COACH_SYSTEM_PROMPT = (
+    "You explain mutual fund portfolio check-ups to everyday Indian investors in "
+    "plain, friendly English with rupee examples and no jargon. You only explain "
+    "and sanity-check the numbers and the rule-based plan you are given - you never "
+    "invent returns, fund names or figures, and you never name funds outside the "
+    "ones listed."
+)
+
+
+def get_portfolio_review(summary):
+    """
+    Plain-language write-up of a mutual fund portfolio check-up (built by
+    mf_portfolio.summary_text). The plan itself is rule-based; the AI only
+    explains it and points out anything the person should think about.
+    Same caching and graceful failure as the other AI calls.
+    """
+    if not config.LLM_API_KEY or config.LLM_API_KEY == "your_llm_api_key_here":
+        return "AI review skipped: LLM_API_KEY is not configured. The rule-based check-up above still applies."
+    prompt = (
+        "Here is a mutual fund portfolio check-up for an Indian investor (direct plans, growth option). "
+        "Returns are each fund's past yearly growth; past returns don't guarantee future ones.\n\n"
+        f"{summary}\n\n"
+        "Write a short markdown review (bullets, under 250 words) with exactly these sections:\n"
+        "- **Where you stand**: 2-3 bullets on the mix, cost and any weak funds, using the numbers above.\n"
+        "- **What to do next**: the next steps in order, following the plan and course of action above "
+        "(name the funds and rupee amounts from the plan).\n"
+        "- **Keep in mind**: 1-2 bullets on risks (market falls, exit loads, ELSS lock-in, tax on gains) "
+        "that matter for this person.\n"
+        "Do not recommend any fund that isn't named above. Do not promise returns."
+    )
+    try:
+        return _call_llm(prompt, PORTFOLIO_COACH_SYSTEM_PROMPT)
+    except (requests.exceptions.RequestException, KeyError, IndexError, ValueError) as e:
+        return f"{_llm_error_message(e)} The rule-based check-up above still applies."
+
+
+DROP_EXPLAINER_SYSTEM_PROMPT = (
+    "You explain, in one short plain-English line per stock, why an Indian stock (NSE) has fallen "
+    "recently, using only the price numbers and news headlines you are given. You separate company "
+    "news from a sector-wide or market-wide fall, and you say plainly when the headlines don't "
+    "explain the drop. You never invent events, figures or results."
+)
+
+
+def get_drop_reasons(stocks):
+    """
+    One line per shortlisted stock on why it has fallen ("📰 Why it dropped").
+    stocks: list of dicts with ticker, sector, close, below_90d_high_pct,
+    below_52w_high_pct, sector_trend_pct (10-day, %). Fetches each stock's
+    recent headlines, asks the LLM once for all of them and returns
+    {ticker: line}. Empty dict if the LLM isn't configured or fails -
+    information only, never part of the score.
+    """
+    import json
+    import re
+
+    if not stocks or not config.LLM_API_KEY or config.LLM_API_KEY == "your_llm_api_key_here":
+        return {}
+    tickers = [s["ticker"] for s in stocks]
+    news = _format_news(tickers)
+    facts = "\n".join(
+        f"{s['ticker']} ({s['sector']}): close Rs {s['close']:,.2f}, {s['below_90d_high_pct']:.1f}% below its "
+        f"90-day high, {s['below_52w_high_pct']:.1f}% below its 52-week high; its sector moved "
+        f"{s['sector_trend_pct']:+.1f}% over 10 days"
+        for s in stocks)
+    prompt = (
+        "These NSE stocks have dipped. For each one, write ONE line (max 25 words) on the most likely "
+        "reason for the fall, judged only from the numbers and headlines below:\n"
+        "- company-specific news (results, guidance, downgrade, regulation, deal...), or\n"
+        "- the whole sector falling (sector move clearly negative), or\n"
+        "- the broad market / no clear reason (say 'No clear company news - ...').\n"
+        "Plain words, no jargon, no advice to buy or sell.\n\n"
+        f"Price facts:\n{facts}\n\nRecent headlines:\n{news}\n\n"
+        'Answer with ONLY a JSON object mapping each ticker exactly as given to its line, e.g. '
+        '{"ABC.NS": "Fell after weak quarterly results and a margin warning."}'
+    )
+    try:
+        raw = _call_llm(prompt, DROP_EXPLAINER_SYSTEM_PROMPT)
+        m = re.search(r"\{.*\}", raw, re.S)
+        data = json.loads(m.group(0)) if m else {}
+        return {t: str(v).strip() for t, v in data.items() if t in tickers and str(v).strip()}
+    except (requests.exceptions.RequestException, KeyError, IndexError, ValueError) as e:
+        print(f"[ai_analyst] drop reasons unavailable: {_llm_error_message(e)}")
+        return {}
 
 
 def _format_sector_trends(sector_trend_df):

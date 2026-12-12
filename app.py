@@ -1,5 +1,5 @@
 """
-Streamlit dashboard for the Nifty 100 Swing Trading Agent.
+Streamlit dashboard for SwingEdge (Nifty 100 + Midcap 150 dip-buying screen).
 
 Run with:  streamlit run app.py
 """
@@ -425,7 +425,7 @@ if should_auto_scan():
 # switching tabs used to abort an in-progress scan).
 # ---------------------------------------------------------------------------
 if st.session_state.get("scan_in_progress"):
-    st.subheader("🔄 Scanning Nifty 100...")
+    st.subheader("🔄 Scanning Nifty 100 + Midcap 150...")
     if st.session_state.pop("_auto_triggered_scan", False):
         st.caption(
             "No scan has run yet today, so this started automatically. "
@@ -584,7 +584,7 @@ with st.sidebar:
     with st.expander("⚙️ Strategy Parameters", expanded=False):
         st.caption(
             f"Universe: {len(config.SCAN_UNIVERSE)} tickers "
-            f"(Nifty 200 + Gold/Silver)"
+            f"(Nifty 100 + Nifty Midcap 150 + Gold/Silver)"
         )
         st.caption(f"Fibonacci lookback: {config.FIB_LOOKBACK_DAYS} trading days (~3-4 months)")
         st.caption(f"RSI thresholds: oversold < {config.RSI_OVERSOLD}, overbought > {config.RSI_OVERBOUGHT}")
@@ -612,10 +612,10 @@ with st.sidebar:
 # Resolve selected scan (data loaded above, date picked in sidebar)
 # ---------------------------------------------------------------------------
 if latest is None:
-    st.markdown("### Welcome to the Nifty 100 Swing Trading Agent")
+    st.markdown("### Welcome to SwingEdge")
     st.info(
         "No scans have been run yet. Click **Run Full Scan Now** in the sidebar to "
-        "scan all Nifty 100 stocks for RSI/MACD + Fibonacci setups. The first scan "
+        "scan all Nifty 100 and Midcap 150 stocks for RSI/MACD + Fibonacci setups. The first scan "
         "takes 2–3 minutes."
     )
     st.markdown(
@@ -690,13 +690,15 @@ if not _context_sector_trends.empty:
 selected_rows = []
 
 TAB_SHORTLIST = "📋 Shortlist"
+TAB_MF = "💰 Mutual Funds"
 TAB_CUSTOM = "🎯 Custom Analysis"
 TAB_ML = "🤖 ML Predictions"
+TAB_PORTFOLIO = "🧭 Portfolio Analyzer"
 TAB_ANALYTICS = "📊 Analytics"
 TAB_ADMIN = "👑 Admin"
 _TAB_CONTAINER_KEYS = {
-    TAB_SHORTLIST: "shortlist",
-    TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
+    TAB_SHORTLIST: "shortlist", TAB_MF: "mf",
+    TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_PORTFOLIO: "portfolio", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
 }
 
 # Analytics tab temporarily disabled - flip this back to True to restore it.
@@ -708,11 +710,12 @@ ANALYTICS_TAB_ENABLED = False
 # any deployed/production build until the model is actually validated.
 ML_PREDICTIONS_TAB_ENABLED = True
 
-tab_names = [TAB_SHORTLIST]
+tab_names = [TAB_SHORTLIST, TAB_MF]
 if can_use_admin_tools:
     tab_names.append(TAB_CUSTOM)
     if ML_PREDICTIONS_TAB_ENABLED:
         tab_names.append(TAB_ML)
+tab_names.append(TAB_PORTFOLIO)
 if ANALYTICS_TAB_ENABLED:
     tab_names.append(TAB_ANALYTICS)
 if is_admin:
@@ -764,6 +767,8 @@ st.markdown(
 )
 
 tab_shortlist = st.container(key="tab_shortlist")
+tab_mf = st.container(key="tab_mf")
+tab_portfolio = st.container(key="tab_portfolio")
 tab_custom = st.container(key="tab_custom") if can_use_admin_tools else None
 tab_ml = st.container(key="tab_ml") if (can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED) else None
 tab_analytics = st.container(key="tab_analytics") if ANALYTICS_TAB_ENABLED else None
@@ -1018,11 +1023,11 @@ def _render_ml_verdict_card(detail):
     nums = verdict_numbers(detail)
     resolved, verdict = verdict_text(nums)
     with st.container(border=True):
-        st.markdown("#### 🏁 Verdict: live score vs live + ML")
+        st.markdown("#### 🏁 Verdict: live score vs the tracked alternatives")
         st.markdown(f"**Completed Trades: {resolved} / {VERDICT_GOAL_TRADES}** "
                     "(full 63-trading-day window passed; one scan a week; counted per list)")
         st.progress(min(resolved / VERDICT_GOAL_TRADES, 1.0))
-        cols = st.columns(3)
+        cols = st.columns(len(VERDICT_NAMES))
         for col, (v, label) in zip(cols, VERDICT_NAMES.items()):
             x = nums[v]
             with col:
@@ -1032,6 +1037,9 @@ def _render_ml_verdict_card(detail):
                 st.metric("Deep Losers (>15% down)",
                           f"{x['deep']}" + (f"  ({x['deep_per_100']:.1f} per 100)" if x["n"] else ""))
                 st.caption(f"{x['n']} finished trades")
+        st.caption("The two 'New' dip rankings started being tracked in December 2026, so they fill in "
+                   "about 3 months after the others; they're only judged once they have "
+                   f"{VERDICT_MIN_TRADES}+ finished trades of their own.")
         if resolved < VERDICT_MIN_TRADES:
             st.info(verdict)
         elif verdict.startswith("✅"):
@@ -1154,6 +1162,31 @@ def _render_health_bar(scan_date, scan_ts, ml):
         st.caption(f"🩺 {line}")
 
 
+_TRACKED_LISTS = {
+    "Live 70% + ML 30%": ("blend_70",
+        "Your normal top 15 (above) uses only the live score. This list is what a **combined score** would "
+        "pick: **70% your live score + 30% the ML model's ranking** (ML only ranks stocks at least 5% below "
+        "their 90-day high). In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 trades of "
+        "₹10,000, against about ₹1,100 for the live score, mostly by losing less in weak markets. **It isn't "
+        "proven yet:** it beat the live score in only about half the weeks, so it's being tracked on new data."),
+    "New: weighted": ("dip_weighted",
+        "A **new dip ranking** (Dec 2026) that adds up 29 inputs with weights learned from 10 years of "
+        "point-in-time data (2016–2026). Among stocks at least 5% below their 90-day high it prefers "
+        "**pullbacks in stocks still in an uptrend**: above their 200-day average, not far below their "
+        "52-week high, in a strong sector. Tested year by year on years it never learned from (2018 – Sep "
+        "2026): about ₹18,400 per 100 trades of ₹10,000, against ₹10,800 for the live score. **Not proven:** "
+        "it lost slightly in 2025–26, so it failed the pass bar and is only being tracked."),
+    "New: trees + surprise": ("dip_trees_eps",
+        "A **new dip ranking** (Dec 2026) using a small tree model (like ML-2) on the same 29 inputs, plus "
+        "**how the last quarterly results compared with forecasts** (earnings surprise, EPS growth) and 3 "
+        "market-wide inputs, trained on 10 years of point-in-time data. Dips after results that **beat** "
+        "forecasts recovered better than dips after a **miss**. Tested year by year on unseen years (2018 – "
+        "Sep 2026): about ₹18,500 per 100 trades of ₹10,000, against ₹10,800 for the live score - the only "
+        "version so far to clear the strict luck check. **Not proven:** it lost in 2018, so it failed the "
+        "pass bar and is only being tracked."),
+}
+
+
 def _render_combined_picks(scan_date, signals_df, ml=None):
     """
     Read-only view of the Live 70% + ML-2 30% top 15 next to the Shortlist.
@@ -1161,41 +1194,49 @@ def _render_combined_picks(scan_date, signals_df, ml=None):
     combining the live score with ML holds up on new data.
     """
     picks = ml["picks"] if ml is not None else _load_combined_picks(str(scan_date))
-    combo = picks[picks["variant"] == "blend_70"].sort_values("rank") if not picks.empty else picks
-    st.caption(
-        "Your normal top 15 (above) uses only the live score. This list is what a "
-        "**combined score** would pick: **70% your live score + 30% the ML model's "
-        "ranking** (ML only ranks stocks at least 5% below their 90-day high). "
-        "In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 "
-        "trades of ₹10,000, against about ₹1,100 for the live score, mostly by "
-        "losing less in weak markets. **It isn't proven yet:** it beat the live "
-        "score in only about half the weeks, so it's being tracked on new data."
-    )
+    _which = st.segmented_control(
+        "Tracked list", list(_TRACKED_LISTS), default="Live 70% + ML 30%", key="tracked_list_choice",
+        help="Alternative rankings recorded after every full scan and compared on new data. "
+             "None of them changes your Shortlist.") or "Live 70% + ML 30%"
+    variant, about = _TRACKED_LISTS[_which]
+    combo = picks[picks["variant"] == variant].sort_values("rank") if not picks.empty else picks
+    st.caption(about)
     if combo.empty:
         if ml is not None and ml["status"] == "computing":
             st.info("⏳ Working these out in the background - this fills in by itself in a minute or two.")
+        elif variant != "blend_70" and not picks.empty:
+            st.info("Not recorded for this scan: the new dip rankings are recorded from the next full scan on.")
         else:
             st.info(
-                "No combined picks recorded for this scan. They're worked out in the "
+                "No picks recorded for this scan. They're worked out in the "
                 "background after each full scan of all stocks."
             )
         return
     shortlist_set = set(signals_df["ticker"]) if not signals_df.empty else set()
     combo = combo.copy()
-    combo["ml_rank"] = (combo["score"] - 0.7 * combo["live_score"]) / 0.3
-    view = pd.DataFrame({
-        "#": combo["rank"].astype(int),
-        "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
-        "Combined score": combo["score"].round(1),
-        "Live score": combo["live_score"].round(1),
-        "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
-        "On your Shortlist?": ["✅ Yes" if t in shortlist_set else "🆕 Only here" for t in combo["ticker"]],
-    })
+    if variant == "blend_70":
+        combo["ml_rank"] = (combo["score"] - 0.7 * combo["live_score"]) / 0.3
+        view = pd.DataFrame({
+            "#": combo["rank"].astype(int),
+            "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
+            "Combined score": combo["score"].round(1),
+            "Live score": combo["live_score"].round(1),
+            "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
+        })
+    else:
+        view = pd.DataFrame({
+            "#": combo["rank"].astype(int),
+            "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
+            "Price": combo["close"].map(lambda v: f"₹{v:,.2f}"),
+            "+8.5% Target": combo["close"].map(lambda v: f"₹{v * GTT_TARGET_MULT:,.2f}"),
+            "Live score": combo["live_score"].round(1),
+        })
+    view["On your Shortlist?"] = ["✅ Yes" if t in shortlist_set else "🆕 Only here" for t in combo["ticker"]]
     both = int(combo["ticker"].isin(shortlist_set).sum())
     shortlist_stocks = [t for t in shortlist_set if t not in config.GOLD_SILVER_TICKERS]
     dropped = sorted(t.replace(".NS", "") for t in shortlist_stocks if t not in set(combo["ticker"]))
     st.markdown(
-        f"**{both} of {len(combo)}** combined picks are also on your Shortlist."
+        f"**{both} of {len(combo)}** of these picks are also on your Shortlist."
         + (f" On your Shortlist but **not** here: {', '.join(dropped)}." if dropped else "")
     )
     st.dataframe(view, hide_index=True, use_container_width=True)
@@ -1682,6 +1723,102 @@ def _sector_crowding_note(signals):
 
 
 @st.cache_resource(show_spinner=False)
+def _drop_reasons_job(scan_key, stocks_json):
+    """
+    Writes the "📰 Why it dropped" lines for a scan on a background thread,
+    once per scan per server process (the LLM answer is also cached in the
+    database for the day). Returns a holder dict the page reads:
+    {"status": "running"/"done", "reasons": {ticker: line}}.
+    """
+    import json
+    import threading
+    from streamlit.runtime.scriptrunner import add_script_run_ctx
+    from ai_analyst import get_drop_reasons
+
+    holder = {"status": "running", "reasons": {}}
+
+    def work():
+        try:
+            holder["reasons"] = get_drop_reasons(json.loads(stocks_json))
+        except Exception as e:
+            print(f"[app] drop reasons failed: {e}")
+        holder["status"] = "done"
+
+    th = threading.Thread(target=work, daemon=True)
+    add_script_run_ctx(th)
+    th.start()
+    return holder
+
+
+def _drop_reasons_for(scan_key, signals):
+    """Starts (or reads) the background "why it dropped" job for this scan's stocks (not Gold/Silver)."""
+    import json
+    if not config.LLM_API_KEY or config.LLM_API_KEY == "your_llm_api_key_here":
+        return None
+    stocks = []
+    for _, r in signals[~signals["ticker"].isin(config.GOLD_SILVER_TICKERS)].iterrows():
+        hi90 = float(r.get("fib_high") or 0)
+        stocks.append({
+            "ticker": r["ticker"], "sector": r.get("sector") or "?", "close": float(r["close"]),
+            "below_90d_high_pct": (1 - float(r["close"]) / hi90) * 100 if hi90 else 0.0,
+            "below_52w_high_pct": abs(float(r.get("pct_from_52w_high") or 0)) * 100,
+            "sector_trend_pct": float(r.get("sector_trend_pct") or 0) * 100,
+        })
+    return _drop_reasons_job(scan_key, json.dumps(stocks, sort_keys=True))
+
+
+def _render_daily_summary(signals, ml_info, flags, watchlist, drops):
+    """
+    "☀️ Today at a glance": market mood, the top 3 dips, anything that needs
+    attention and the pinned stocks - one box, so a quick morning check
+    needs no scrolling. Information only; reuses numbers shown elsewhere.
+    """
+    stocks = signals[~signals["ticker"].isin(config.GOLD_SILVER_TICKERS)].copy()
+    stocks["_rank"] = stocks["ticker"].map(lambda t: ml_info[t]["rank"] if ml_info[t]["rank"] is not None
+                                           else float("inf"))
+    top = stocks.sort_values(["_rank", "score"], ascending=[True, False]).head(3)
+    by_ticker = signals.set_index("ticker")
+
+    with st.container(border=True):
+        st.markdown("**☀️ Today at a glance**")
+        c1, c2 = st.columns(2)
+        with c1:
+            mood = (f"{_regime_emoji} **{_regime_label}**" if "_regime_label" in globals() else "—")
+            sectors = ""
+            if "_top_sector_row" in globals():
+                sectors = (f" · strongest {_top_sector_row['sector']} {_top_sector_row['trend_week_pct'] * 100:+.1f}%, "
+                           f"weakest {_bottom_sector_row['sector']} {_bottom_sector_row['trend_week_pct'] * 100:+.1f}% "
+                           f"({config.SECTOR_TREND_WEEK_DAYS}D)")
+            st.markdown(f"**Market:** {mood}{sectors}")
+            lines = []
+            for i, (_, r) in enumerate(top.iterrows(), 1):
+                t = r["ticker"]
+                why = (drops or {}).get("reasons", {}).get(t)
+                lines.append(f"{i}. **{t.replace('.NS', '')}** ₹{r['close']:,.2f} → ₹{r['close'] * GTT_TARGET_MULT:,.2f} "
+                             f"· Score {r['score']:.0f} · Combined {ml_info[t]['label']}"
+                             + (f"  \n   _📰 {why}_" if why else ""))
+            st.markdown("**Top dips today:**  \n" + ("\n".join(lines) if lines else "—"))
+        with c2:
+            attention = [f"**{t.replace('.NS', '')}**: {text}" for t, items in flags.items() for _, text in items]
+            crowd = _sector_crowding_note(signals)
+            if crowd:
+                attention.append(crowd)
+            st.markdown("**Needs attention:**  \n" + ("\n".join(f"- {a}" for a in attention[:6])
+                                                        if attention else "Nothing flagged ✅"))
+            if len(attention) > 6:
+                st.caption(f"+{len(attention) - 6} more in the Heads-up column.")
+            if watchlist:
+                pins = []
+                for t in watchlist:
+                    if t in by_ticker.index:
+                        pins.append(f"⭐ **{t.replace('.NS', '')}** on today's list · Score "
+                                    f"{by_ticker.loc[t, 'score']:.0f} · Combined {ml_info[t]['label']}")
+                    else:
+                        pins.append(f"⭐ {t.replace('.NS', '')}: not on today's list")
+                st.markdown("**Your pinned stocks:**  \n" + "  \n".join(pins))
+
+
+@st.cache_resource(show_spinner=False)
 def _prefetch_company_basics(scan_key, tickers):
     """
     Warms the company-basics cache for the shortlist on a background thread,
@@ -1733,7 +1870,7 @@ def _stat_tiles(tiles):
     )
 
 
-def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=()):
+def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_reason=None):
     """
     Selected-stock summary on the Shortlist: header + pin, the stock's ML
     70/30 numbers, a quick execution strip (close / GTT target / review
@@ -1781,6 +1918,8 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=()):
     else:
         st.caption("ML 70/30: not available for this scan.")
 
+    if drop_reason:
+        st.info(f"📰 **Why it dropped (AI, from recent news):** {drop_reason}")
     if flags:
         st.warning("**Before buying:**\n" + "\n".join(f"- {text}" for _, text in flags))
 
@@ -1890,6 +2029,10 @@ with tab_shortlist:
         # Once ready it does one full rerun to drop the timer (see the end
         # of the fragment), so there's no polling the rest of the time.
         _ml_polling = _ml_state(scan_date, _scan_ts)["status"] == "computing"
+        # Same for the "📰 Why it dropped" lines, written on a background thread.
+        _drops_early = _drop_reasons_for(str(scan_date), signals_df)
+        _drops_polling = bool(_drops_early) and _drops_early["status"] == "running"
+        _ml_polling = _ml_polling or _drops_polling
 
         @st.fragment(run_every=3 if _ml_polling else None)
         def _render_shortlist_interactive():
@@ -1989,6 +2132,10 @@ with tab_shortlist:
             display_df = display_df.sort_values(
                 by=["_pinned", "_combined", "_live"], ascending=[False, True, False], kind="stable"
             ).drop(columns=["_pinned", "_combined", "_live"]).reset_index(drop=True)
+
+            # "Why it dropped" lines (AI, background) and the at-a-glance box.
+            _drops = _drop_reasons_for(str(scan_date), signals_df)
+            _render_daily_summary(signals_df, _ml_info, _flags, watchlist, _drops)
 
             # Compact view by default (better on mobile / narrow screens) - the
             # remaining columns are still available via the checkbox below, and
@@ -2109,7 +2256,8 @@ with tab_shortlist:
                         st.caption("Tap **Details** on a card to see that stock here.")
                 else:
                     _render_stock_inspector(sel_ticker, ml, _ml_info[sel_ticker], watchlist,
-                                            flags=_flags.get(sel_ticker, []))
+                                            flags=_flags.get(sel_ticker, []),
+                                            drop_reason=(_drops or {}).get("reasons", {}).get(sel_ticker))
 
             # Split view: company basics fill the space under the table (left),
             # next to the stock summary (right). Other layouts show them
@@ -2126,7 +2274,8 @@ with tab_shortlist:
 
             # --- Secondary sections: below the table + selected stock ----------
             st.divider()
-            with st.expander("🧪 Combined picks: live score + ML (being tested, not proven)", expanded=False):
+            with st.expander("🧪 Tracked picks: combined score and new dip rankings (being tested, not proven)",
+                             expanded=False):
                 _render_combined_picks(scan_date, signals_df, ml)
 
             with st.expander("🔬 Compare Stocks (side by side)", expanded=False):
@@ -2215,7 +2364,7 @@ with tab_shortlist:
             # Auto-refresh ends itself: this fragment was registered with
             # run_every while ML was computing; once it's ready (or failed),
             # one full rerun re-registers it without the timer.
-            if _ml_polling and ml["status"] != "computing":
+            if _ml_polling and ml["status"] != "computing" and not ((_drop_reasons_for(str(scan_date), signals_df) or {}).get("status") == "running"):
                 st.rerun()
 
         _render_shortlist_interactive()
@@ -2425,6 +2574,496 @@ stock's own signals.
 
 
 # ---------------------------------------------------------------------------
+# Mutual Funds tab: compare funds in a category (returns, expense ratio, exit
+# load) and a calculator for which one leaves you with the most money.
+# Separate from the stock screen - nothing here touches the stock scoring.
+# Data and maths live in mutual_funds.py; only loaded while this tab is open.
+# ---------------------------------------------------------------------------
+def _mf_category(category):
+    """One category's fund data. mutual_funds caches it in-process (prices 6 h, details 24 h)."""
+    import mutual_funds
+    if mutual_funds.is_loaded(category):
+        return mutual_funds.load_category(category)
+    n = len(mutual_funds.load_universe().get(category, []))
+    with st.spinner(f"Loading {n} {category} funds - takes about 20 seconds the first time, "
+                    "then it's instant for the next few hours..."):
+        return mutual_funds.load_category(category)
+
+
+def _fund_card_toggle(key):
+    """📱 Card view switch for the fund tabs; starts out matching the Shortlist's card-view choice."""
+    if "fund_card_view" not in st.session_state:
+        st.session_state["fund_card_view"] = bool(st.session_state.get("shortlist_card_view", False))
+    return st.checkbox("📱 Card view (phone-friendly)", key="fund_card_view",
+                       help="One card per fund instead of wide tables that scroll sideways.")
+
+
+def _fund_cards(cards, first=15, more_key=None):
+    """
+    cards: list of markdown strings, one per card. Shows the first `first`
+    and puts the rest behind a "Show all" expander, so a phone isn't a
+    mile-long scroll.
+    """
+    def draw(items):
+        for c in items:
+            with st.container(border=True):
+                st.markdown(c)
+    draw(cards[:first])
+    if len(cards) > first:
+        with st.expander(f"Show all {len(cards)}", expanded=False):
+            draw(cards[first:])
+
+
+def _pct(v, suffix="%", nd=1):
+    return "—" if v is None or v != v else f"{v:.{nd}f}{suffix}"
+
+
+def _mf_best_style(df, higher_better, lower_better, best_from=None):
+    """Green-highlights the best value in each listed column (best judged on best_from, default df)."""
+    ref = df if best_from is None else best_from
+
+    def col_style(col, best_is_max):
+        vals = pd.to_numeric(col, errors="coerce")
+        all_vals = pd.to_numeric(ref[col.name], errors="coerce")
+        if all_vals.notna().sum() < 2:
+            return [""] * len(col)
+        best = all_vals.max() if best_is_max else all_vals.min()
+        return ["background-color: rgba(46,160,67,0.22); font-weight: 600" if v == best else "" for v in vals]
+
+    sty = df.style
+    for c in higher_better:
+        if c in df:
+            sty = sty.apply(lambda col: col_style(col, True), subset=[c])
+    for c in lower_better:
+        if c in df:
+            sty = sty.apply(lambda col: col_style(col, False), subset=[c])
+    return sty
+
+
+if active_tab == TAB_MF:
+    with tab_mf:
+        import mutual_funds
+
+        mutual_funds.warm_up()  # load the other categories in the background
+        st.subheader("💰 Mutual Funds & Liquid Funds")
+        st.caption(
+            "Every direct-plan, growth-option fund in each category, from AMFI's official daily list, "
+            "biggest funds first. Returns are worked out from the daily NAVs (via mfapi.in); expense "
+            "ratios and fund size come from Kuvera's data. Exit loads were checked by hand for the most "
+            f"popular funds ({config.MF_EXIT_LOADS_CHECKED}); others show the category's usual load, marked "
+            "\"~ … (typical)\" - check the fund's page before relying on it. Separate from the stock "
+            "screen - nothing here changes the Shortlist."
+        )
+
+        _cards = _fund_card_toggle("mf")
+        _mf_kind = st.segmented_control(
+            "Fund type", ["📈 Mutual funds", "💧 Liquid funds"], default="📈 Mutual funds",
+            key="mf_kind", label_visibility="collapsed",
+        ) or "📈 Mutual funds"
+        _is_liquid = _mf_kind.startswith("💧")
+        if _is_liquid:
+            _mf_cat = config.LIQUID_CATEGORY
+            st.caption(
+                "Liquid funds park money for days to months - very low risk, returns close to "
+                "short-term interest rates. All of them carry the same tiny SEBI exit load for the "
+                "first 6 days only."
+            )
+        else:
+            _uni = mutual_funds.load_universe()
+            _equity_cats = [c for c in mutual_funds.categories() if c != config.LIQUID_CATEGORY]
+            _mf_cat = st.selectbox("Category", _equity_cats, key="mf_category",
+                                   format_func=lambda c: f"{c} ({len(_uni.get(c, []))} funds)")
+
+        _mf_df = _mf_category(_mf_cat)
+        _windows = mutual_funds.LIQUID_WINDOWS if _is_liquid else mutual_funds.EQUITY_WINDOWS
+        _ret_cols = [w[0] for w in _windows]
+
+        # --- Comparison table --------------------------------------------------
+        st.markdown(f"#### {_mf_cat}: side-by-side ({len(_mf_df)} funds)")
+        _view = _mf_df[["Fund", "Size ₹ Cr"] + _ret_cols + ["Expense ratio %", "Exit load", "NAV date"]].copy()
+        _view = _view.rename(columns={c: f"{c} %" for c in _ret_cols})
+        _pct_cols = [f"{c} %" for c in _ret_cols]
+        _find = st.text_input("🔍 Find a fund", key=f"mf_find_{_mf_cat}", placeholder="e.g. Parag Parikh",
+                              label_visibility="collapsed")
+        # Best-in-column is judged on the whole category; the search only narrows the rows shown.
+        _shown = _view[_view["Fund"].str.contains(_find, case=False, regex=False)] if _find else _view
+        _styled = _mf_best_style(_shown, higher_better=_pct_cols, lower_better=["Expense ratio %"], best_from=_view)
+        _styled = _styled.format({**{c: "{:.2f}" for c in _pct_cols + ["Expense ratio %"]}, "Size ₹ Cr": "{:,.0f}"},
+                                 na_rep="—")
+        if _cards:
+            _bests = {c: (pd.to_numeric(_view[c], errors="coerce").max()) for c in _pct_cols}
+            _best_er = pd.to_numeric(_view["Expense ratio %"], errors="coerce").min()
+            _cl = []
+            for _, r in _shown.iterrows():
+                _rets = " · ".join(
+                    f"{c.replace(' %', '')} **{_pct(r[c])}**" + (" 🏆" if r[c] == r[c] and r[c] == _bests[c] else "")
+                    for c in _pct_cols[-3:])
+                _er = r["Expense ratio %"]
+                _cl.append(
+                    f"**{r['Fund']}**" + (f" · ₹{r['Size ₹ Cr']:,.0f} Cr" if r["Size ₹ Cr"] == r["Size ₹ Cr"] else "")
+                    + f"  \n{_rets}  \nExpense ratio **{_pct(_er, nd=2)}**" + (" 🏆" if _er == _best_er else "")
+                    + f" · Exit load: {r['Exit load']}")
+            _fund_cards(_cl)
+        else:
+            st.dataframe(_styled, hide_index=True, use_container_width=True,
+                         height=min(38 + 35 * max(len(_shown), 1), 460))
+        st.caption("Size = money the fund manages (₹ crore) - a rough guide to how widely held it is.")
+        _long_col = "1Y %" if _is_liquid else ("5Y CAGR %" if _view["5Y CAGR %"].notna().any() else "3Y CAGR %")
+        _top = _view.dropna(subset=[_long_col]).sort_values(_long_col, ascending=False).head(1)
+        if not _top.empty:
+            st.caption(
+                f"🟩 green = best in that column. Best over the longest period shown ({_long_col.replace(' %', '')}): "
+                f"**{_top['Fund'].iloc[0]}** at {_top[_long_col].iloc[0]:.2f}% a year. "
+                + ("Liquid-fund short-period returns are scaled to a yearly rate, the usual way they're quoted. "
+                   if _is_liquid else "CAGR = average yearly growth. ")
+                + "Past returns already have the expense ratio taken out (it's charged inside the NAV)."
+            )
+        _er_dates = sorted({d for d in _mf_df.get("_er_date", pd.Series(dtype=object)).dropna()})
+        if _er_dates:
+            st.caption(f"Expense ratios as of {_er_dates[-1]}.")
+
+        # --- Calculator ----------------------------------------------------------
+        st.markdown("#### 🧮 Calculator: which fund leaves you with the most money?")
+        _c1, _c2, _c3 = st.columns(3)
+        with _c1:
+            _mode = st.radio("How you invest", ["Lump sum", "Monthly SIP"], horizontal=True, key="mf_mode",
+                             disabled=_is_liquid) if not _is_liquid else "Lump sum"
+            if _is_liquid:
+                st.caption("Liquid funds: one-time amount.")
+        _sip = _mode == "Monthly SIP"
+        with _c2:
+            _amount = st.number_input(
+                "Monthly amount (₹)" if _sip else "Amount (₹)", min_value=500,
+                value=10000 if _sip else (100000 if not _is_liquid else 200000), step=500, key=f"mf_amount_{_sip}",
+            )
+        with _c3:
+            if _is_liquid:
+                _days = int(st.number_input("Keep it for (days)", min_value=1, max_value=730, value=30, key="mf_days_liq"))
+                _months = None
+            elif _sip:
+                _months = int(st.number_input("For how many months", min_value=1, max_value=360, value=36,
+                                              key="mf_months_sip"))
+                _days = round(_months * 365 / 12)
+            else:
+                _unit = st.radio("Period in", ["Years", "Months"], horizontal=True, key="mf_unit")
+                if _unit == "Years":
+                    _yrs = st.number_input("Hold for (years)", min_value=0.25, max_value=30.0, value=3.0,
+                                           step=0.25, key="mf_years")
+                    _days = round(_yrs * 365)
+                else:
+                    _mths = st.number_input("Hold for (months)", min_value=1, max_value=360, value=12, key="mf_months")
+                    _days = round(_mths * 365 / 12)
+                _months = None
+
+        _res = mutual_funds.calculate(_mf_df, _mf_cat, float(_amount), _days, sip=_sip, months=_months)
+        _ok = _res[_res["Status"] == "OK"] if "Status" in _res else _res.iloc[0:0]
+        if _ok.empty:
+            st.info("None of these funds can be sold within that period (lock-in) or they lack enough history. "
+                    "Try a longer period.")
+        else:
+            _b = _ok.iloc[0]
+            _second = _ok.iloc[1] if len(_ok) > 1 else None
+            st.success(
+                f"🏆 **{_b['Fund']}**: put in ₹{_b['Invested ₹']:,.0f}, you'd get about **₹{_b['You get ₹']:,.0f}** "
+                f"(gain ₹{_b['Gain ₹']:,.0f}, {_b['Gain %']:+.1f}%) after exit load."
+                + (f" That's ₹{_b['You get ₹'] - _second['You get ₹']:,.0f} more than the next best, "
+                   f"{_second['Fund']}." if _second is not None else "")
+            )
+            _show = _res.copy()
+            _show.insert(0, "#", range(1, len(_show) + 1))
+            _money = [c for c in ("Invested ₹", "Value before exit load ₹", "Exit load ₹", "You get ₹", "Gain ₹")
+                      if c in _show]
+            _cols = ["#", "Fund"] + _money + [c for c in ("Gain %", "Yearly return used %", "Based on", "Status")
+                                              if c in _show]
+            if _cards:
+                _fund_cards([
+                    (f"**#{r['#']} {r['Fund']}**  \nYou get **₹{r['You get ₹']:,.0f}** (gain ₹{r['Gain ₹']:,.0f}, "
+                     f"{r['Gain %']:+.1f}%) · exit load ₹{r['Exit load ₹']:,.0f}  \n"
+                     f"Uses {r['Yearly return used %']:.2f}% a year ({r['Based on']})")
+                    if r.get("Status") == "OK" else f"**#{r['#']} {r['Fund']}**  \n{r['Status']}"
+                    for _, r in _show.iterrows()], first=10)
+            else:
+                st.dataframe(
+                    _show[_cols].style.format({**{c: "₹{:,.0f}" for c in _money},
+                                               "Gain %": "{:+.1f}%", "Yearly return used %": "{:.2f}%"}, na_rep="—"),
+                    hide_index=True, use_container_width=True,
+                )
+        with st.expander("ℹ️ How the calculator works", expanded=False):
+            st.markdown(
+                "- **Projection:** each fund's own past yearly return, carried forward. For 3 years or more "
+                "it uses the 5-year average (or 3-year if the fund is younger); for shorter holds, the "
+                "3-year average; liquid funds use their last year. **Past returns don't guarantee future "
+                "returns** - treat it as a comparison, not a promise.\n"
+                "- **Expense ratio** is already inside those returns (it's taken out of the NAV daily), so "
+                "it isn't subtracted twice. A lower one helps every year.\n"
+                "- **Exit load** is charged on the value of units sold inside the load period. For a SIP, "
+                "each month's instalment has its own holding period, so the recent ones may still pay it.\n"
+                "- **ELSS** funds have a 3-year lock-in per instalment, so they show as locked for shorter "
+                "periods.\n"
+                "- **Not included:** tax on your gains and stamp duty on purchases - both reduce what you "
+                "actually keep, and tax depends on how long you hold and your income."
+            )
+
+
+# ---------------------------------------------------------------------------
+# Portfolio Analyzer tab: the person enters the mutual funds they hold; a
+# rule-based check (mf_portfolio.py) shows their mix vs a target, weak or
+# costly funds, where the next money should go and a course of action. An
+# optional AI write-up explains it in plain words. Separate from the stock
+# screen - nothing here touches the stock scoring.
+# ---------------------------------------------------------------------------
+def _mf_categories_for(cats):
+    """Fund data for several categories, loading the missing ones a few at a time."""
+    import mutual_funds
+    from concurrent.futures import ThreadPoolExecutor
+    missing = [c for c in cats if not mutual_funds.is_loaded(c)]
+    if missing:
+        with st.spinner(f"Loading fund data for {len(missing)} categories ({', '.join(missing)}) - up to a "
+                        "minute the first time, then instant for the next few hours..."):
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                list(ex.map(mutual_funds.load_category, missing))
+    return {c: mutual_funds.load_category(c) for c in cats}
+
+
+PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressive": "🚀 Aggressive"}
+
+if active_tab == TAB_PORTFOLIO:
+    with tab_portfolio:
+        import mf_portfolio
+        import mutual_funds
+        from ai_analyst import get_portfolio_review
+
+        mutual_funds.warm_up()  # load every category in the background
+        st.subheader("🧭 Portfolio Analyzer (mutual funds)")
+        st.caption(
+            "Enter the mutual funds you hold and today's value of each. You get how your money is spread "
+            "against a target mix, which funds lag or cost too much, where your next investment should go, "
+            "and a step-by-step course of action. A rule-based guide using past returns - not advice from a "
+            "SEBI-registered adviser."
+        )
+
+        _cards = _fund_card_toggle("pf")
+        _fund_opts = mf_portfolio.fund_options()
+        # Load the saved portfolio once per session.
+        if "pf_holdings" not in st.session_state:
+            _saved = db_handler.get_mf_portfolio(user_email) or {}
+            _rows = [h for h in _saved.get("holdings", []) if h.get("label") in _fund_opts]
+            st.session_state["pf_holdings"] = pd.DataFrame(
+                _rows or [], columns=["label", "value"]).rename(columns={"label": "Fund", "value": "Current value ₹"})
+            _set = _saved.get("settings", {})
+            st.session_state.setdefault("pf_profile", _set.get("profile", "Balanced"))
+            st.session_state.setdefault("pf_years", int(_set.get("years", 5)))
+            st.session_state.setdefault("pf_tax", bool(_set.get("tax", False)))
+            st.session_state.setdefault("pf_mode", _set.get("mode", "Monthly SIP"))
+            st.session_state.setdefault("pf_amount", int(_set.get("amount", 10000)))
+            st.session_state["pf_saved_at"] = _saved.get("saved_at")
+
+        # --- 1. Holdings ---------------------------------------------------------
+        st.markdown("#### 1. Your funds")
+        st.caption("Add a row per fund (➕ at the bottom of the table). Not on our list? Pick "
+                   "\"Other <category> fund\" so it still counts in your mix.")
+        _edited = st.data_editor(
+            st.session_state["pf_holdings"], key="pf_editor", num_rows="dynamic", hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Fund": st.column_config.SelectboxColumn("Fund", options=list(_fund_opts), required=True, width="large"),
+                "Current value ₹": st.column_config.NumberColumn("Current value ₹", min_value=0, step=1000,
+                                                                format="₹%d", required=True),
+            },
+        )
+
+        # --- 2. Goal and next investment ------------------------------------------
+        st.markdown("#### 2. Your goal and next investment")
+        _g1, _g2, _g3 = st.columns([1.3, 1, 1.4])
+        with _g1:
+            _profile = st.segmented_control(
+                "How much ups and downs can you live with?", list(PF_PROFILES),
+                format_func=lambda k: PF_PROFILES[k], key="pf_profile") or "Balanced"
+            _tax = st.checkbox("I want to save tax under 80C (old tax regime)", key="pf_tax",
+                               help="Uses an ELSS fund for the flexi part. ELSS locks each purchase for 3 years.")
+        with _g2:
+            _years = int(st.number_input("When will you need this money? (years from now)", min_value=0,
+                                         max_value=40, step=1, key="pf_years"))
+        with _g3:
+            _mode = st.radio("Next investment", ["Monthly SIP", "One-time"], horizontal=True, key="pf_mode")
+            _amount = float(st.number_input("Monthly SIP amount (₹)" if _mode == "Monthly SIP" else "One-time amount (₹)",
+                                            min_value=0, step=500, key="pf_amount"))
+        _sip = _mode == "Monthly SIP"
+
+        _holdings = [{"label": r["Fund"], "value": float(r["Current value ₹"] or 0)}
+                     for _, r in _edited.iterrows()
+                     if isinstance(r.get("Fund"), str) and pd.notna(r.get("Current value ₹"))]
+
+        _sv1, _sv2 = st.columns([1, 3])
+        with _sv1:
+            if st.button("💾 Save my portfolio", use_container_width=True):
+                try:
+                    _when = db_handler.save_mf_portfolio(user_email, {
+                        "holdings": _holdings,
+                        "settings": {"profile": _profile, "years": _years, "tax": _tax, "mode": _mode,
+                                     "amount": _amount}})
+                    st.session_state["pf_saved_at"] = _when
+                    st.session_state["pf_holdings"] = _edited
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
+        with _sv2:
+            if st.session_state.get("pf_saved_at"):
+                st.caption(f"Saved {st.session_state['pf_saved_at']}. It reloads next time you open this tab.")
+
+        if not _holdings and _amount <= 0:
+            st.info("Add your funds above (or just enter an amount to invest) to see the check-up.")
+        else:
+            _frames = _mf_categories_for(mf_portfolio.needed_categories(_holdings, _tax))
+            _res = mf_portfolio.analyze(_holdings, _frames, _profile, _years, _amount, _sip, _tax)
+            _stt = _res["stats"]
+            # What the funds actually own (monthly disclosures) - overlap warnings join the course of action.
+            import mf_holdings
+            _ov = None
+            if sum(1 for r in _res["holdings"] if r["_code"] is not None) >= 1:
+                with st.spinner("Looking inside your funds..."):
+                    _ov = mf_holdings.analyze(_res["holdings"])
+                _res["actions"] = _res["actions"] + _ov["actions"]
+
+            # --- 3. Check-up ----------------------------------------------------------
+            st.markdown("#### 3. Check-up")
+            if _res["total"]:
+                _stat_tiles([
+                    ("Portfolio value", f"₹{_res['total']:,.0f}", f"{_stt['Funds held']} funds"),
+                    ("In equity funds", f"{_stt['Equity %']:.0f}%", "rest in liquid"),
+                    ("Avg expense ratio", "—" if _stt["Weighted expense ratio %"] is None
+                     else f"{_stt['Weighted expense ratio %']:.2f}%", "weighted by value"),
+                    ("Yearly fees", f"₹{_stt['Yearly cost ₹']:,.0f}", "already inside the NAV"),
+                    ("Avg past return", "—" if _stt["Weighted yearly return %"] is None
+                     else f"{_stt['Weighted yearly return %']:.1f}%/yr", "listed funds only"),
+                ])
+                _bk = pd.DataFrame(_res["buckets"])
+                _fig = go.Figure([
+                    go.Bar(name="Now", y=_bk["Bucket"], x=_bk["Now %"], orientation="h",
+                           text=[f"{v:.0f}%" for v in _bk["Now %"]], textposition="outside"),
+                    go.Bar(name="Target", y=_bk["Bucket"], x=_bk["Target %"], orientation="h",
+                           text=[f"{v}%" for v in _bk["Target %"]], textposition="outside", opacity=0.55),
+                ])
+                _fig.update_layout(barmode="group", height=300, margin=dict(l=10, r=30, t=30, b=10),
+                                   title=f"Your mix vs target ({_res['target_note']})",
+                                   yaxis=dict(autorange="reversed"), xaxis=dict(ticksuffix="%"),
+                                   legend=dict(orientation="h", y=-0.15))
+                st.plotly_chart(_fig, use_container_width=True)
+
+                _hv = pd.DataFrame([{
+                    "Fund": r["Fund"], "Category": r["Category"], "Value ₹": r["Value ₹"], "Share %": r["Share %"],
+                    "Check": "⚠️ " + "; ".join(r["flags"]) if r["flags"]
+                    else (f"ℹ️ {r['note']}" if r.get("note")
+                          else ("✅ fine" if r["_code"] is not None else "— not on our list, mix only")),
+                    "Past yearly return %": r.get("Yearly return %"), "Best in category %": r.get("Best in category %"),
+                    "Expense ratio %": r.get("Expense ratio %"),
+                } for r in _res["holdings"]])
+                for _c in ("Past yearly return %", "Best in category %", "Expense ratio %"):
+                    # As text, so funds not on our list show "—" rather than "None".
+                    _hv[_c] = [("—" if v is None or v != v else f"{v:.2f}") for v in _hv[_c]]
+                if _cards:
+                    _fund_cards([
+                        f"**{r['Fund']}** · {r['Category']}  \n₹{r['Value ₹']:,.0f} ({r['Share %']:.1f}% of your money)"
+                        f"  \n{r['Check']}"
+                        + (f"  \nPast return {r['Past yearly return %']}%/yr vs best {r['Best in category %']}%"
+                           f" · expense ratio {r['Expense ratio %']}%" if r["Past yearly return %"] != "—" else "")
+                        for _, r in _hv.iterrows()])
+                else:
+                    st.dataframe(_hv.style.format({"Value ₹": "₹{:,.0f}", "Share %": "{:.1f}"}),
+                                 hide_index=True, use_container_width=True)
+                st.caption("Past yearly return = 5-year average growth (3-year in categories with few 5-year-old "
+                           "funds; liquid funds 1-year). \"Best in category\" counts only established funds "
+                           f"(₹{mf_portfolio.MIN_SIZE_CR:,} Cr+ in size, ₹{mf_portfolio.MIN_SIZE_CR_LIQUID:,} Cr+ for liquid). "
+                           "⚠️ lagging = 2%+ a year behind that best; costly = expense ratio 0.30%+ above the cheapest.")
+
+                # --- Overlap and look-through -------------------------------------------------
+                if _ov and (_ov["pairs"] or _ov["exposure"]):
+                    st.markdown("##### 🔗 What your funds actually own")
+                    if _ov["pairs"]:
+                        _pv = pd.DataFrame(_ov["pairs"])
+                        _pv.insert(2, "Verdict", ["🔴 mostly the same" if v >= mf_holdings.HIGH_OVERLAP_PCT
+                                                  else ("🟡 some overlap" if v >= mf_holdings.SOME_OVERLAP_PCT
+                                                        else "🟢 different") for v in _pv["Overlap %"]])
+                        if _cards:
+                            _fund_cards([f"{r['Verdict']} **{r['Overlap %']:.0f}%**  \n{r['Fund A']} ↔ {r['Fund B']}"
+                                         f"  \n{r['Shared companies']} shared, e.g. {r['Biggest shared']}"
+                                         for _, r in _pv.iterrows()], first=6)
+                        else:
+                            st.dataframe(_pv.style.format({"Overlap %": "{:.0f}%"}), hide_index=True,
+                                         use_container_width=True)
+                        st.caption("Overlap = how much of the two funds' money sits in the same companies "
+                                   f"(0% = nothing shared, 100% = identical). {mf_holdings.HIGH_OVERLAP_PCT}%+ means "
+                                   "owning both adds little spread.")
+                    if _ov["exposure"]:
+                        _ev = pd.DataFrame(_ov["exposure"])[["Company", "₹ in it", "% of portfolio", "Funds", "Through"]]
+                        st.markdown("**Where your money really goes** - the biggest companies across all your funds:")
+                        if _cards:
+                            st.markdown("\n".join(
+                                f"{i}. **{r['Company']}** - ₹{r['₹ in it']:,.0f} ({r['% of portfolio']:.1f}%), "
+                                f"via {r['Funds']} fund{'s' if r['Funds'] > 1 else ''}"
+                                for i, (_, r) in enumerate(_ev.head(10).iterrows(), 1)))
+                        else:
+                            st.dataframe(_ev.head(10).style.format({"₹ in it": "₹{:,.0f}", "% of portfolio": "{:.1f}%"}),
+                                         hide_index=True, use_container_width=True)
+                    _months = sorted(set(_ov["months"].values()))
+                    st.caption(f"{mf_holdings.CREDIT}. Holdings as of {', '.join(_months)}"
+                               + (f". Not covered: {', '.join(_ov['missing'])}." if _ov["missing"] else "."))
+
+            # --- 4. What to invest in next ---------------------------------------------
+            st.markdown("#### 4. What to invest in next")
+            if _res["plan"]:
+                _pl = pd.DataFrame(_res["plan"])
+                st.success(
+                    f"Your next {'monthly SIP' if _sip else 'investment'} of **₹{_amount:,.0f}**: "
+                    + ", ".join(f"**₹{p['Amount ₹']:,.0f}** → {p['Fund']}" for p in _res["plan"]) + "."
+                )
+                if _cards:
+                    _fund_cards([f"**₹{r['Amount ₹']:,.0f} → {r['Fund']}**  \n{r['Bucket']} · {r['Why']}"
+                                 for _, r in _pl.iterrows()])
+                else:
+                    st.dataframe(_pl[["Fund", "Amount ₹", "Bucket", "Why"]].style.format({"Amount ₹": "₹{:,.0f}"}),
+                                 hide_index=True, use_container_width=True)
+                st.caption("Money goes first to the parts of your mix furthest below target, so you rebalance by "
+                           "adding - no selling needed. A fund you already hold is reused when it's doing fine.")
+            else:
+                st.caption("Enter an amount in step 2 to see where it should go.")
+
+            # --- 5. Course of action ---------------------------------------------------
+            st.markdown("#### 5. Course of action")
+            st.markdown("\n".join(f"{i}. {a}" for i, a in enumerate(_res["actions"], 1)))
+
+            # --- 6. AI review ------------------------------------------------------------
+            st.markdown("#### 🤖 AI review")
+            _summary = mf_portfolio.summary_text(_res, _profile, _years, _amount, _sip, _tax)
+            _ai_key = hash(_summary)
+            if st.button("Explain my check-up in plain words", key="pf_ai_btn"):
+                with st.spinner("Writing your review..."):
+                    st.session_state["pf_ai"] = (_ai_key, get_portfolio_review(_summary))
+            _ai = st.session_state.get("pf_ai")
+            if _ai and _ai[0] == _ai_key:
+                st.markdown(_ai[1])
+            elif _ai:
+                st.caption("Your inputs changed since the last review - press the button again for an updated one.")
+            else:
+                st.caption("The AI explains the check-up above in plain words; it doesn't change the plan.")
+
+            with st.expander("ℹ️ How the check-up works", expanded=False):
+                st.markdown(
+                    "- **Five parts of a mix:** Liquid (safety money), Large cap (core: large-cap and Nifty 50 "
+                    "index funds), Flexi / ELSS, Mid cap, Small cap.\n"
+                    "- **Target mix** for money kept 3+ years: Safe 20/45/25/10/0, Balanced 10/35/25/18/12, "
+                    "Aggressive 5/25/25/25/20 (% in the order above). Needed within a year: all liquid. "
+                    "Within 3 years: 50% liquid, 35% large cap, 15% flexi.\n"
+                    "- **Next money** is split by how far each part is below its target. Pieces under ₹500 "
+                    "are folded into the biggest piece.\n"
+                    "- **Fund picks** come from every direct-plan fund in AMFI's list, but only established "
+                    "ones: ₹1,000 Cr+ in size (₹5,000 Cr+ for liquid) with a 5-year record (3-year in categories "
+                    "where few funds are that old). Highest past yearly return wins, then the lower expense ratio.\n"
+                    "- **Not included:** tax on gains, your other savings (FDs, PF, stocks), and exit loads on "
+                    "money you might move - the course of action says when to check those."
+                )
+
+
+# ---------------------------------------------------------------------------
 # Tab 4: Custom Analysis - on-demand AI Entry/Stop-Loss/Take-Profit write-up
 # for any stocks picked from the scan universe, not just the daily shortlist.
 # ---------------------------------------------------------------------------
@@ -2555,13 +3194,15 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             _vs, _vd = _load_shadow_report()
             _render_ml_verdict_card(_vd if _vd is not None else pd.DataFrame())
 
-        with st.expander("🧪 Shadow tracking: live score vs live + ML blends (fresh data)", expanded=False):
+        with st.expander("🧪 Shadow tracking: live score vs the alternatives (fresh data)", expanded=False):
             st.caption(
-                "Every full scan records four top-15 lists. Only the first one is "
+                "Every full scan records six top-15 lists. Only the first one is "
                 "shown on the Shortlist; the others are recorded in the background "
                 "so they can be compared on new data. 1) Live score (the app today). "
                 "2) Live 70% + ML-2 30%. 3) Live 50% + ML-2 50%. ML-2 ranks only "
                 "stocks at least 5% below their 90-day high. 4) Percentile scoring. "
+                "5) and 6) The new dip rankings (weighted, and trees + earnings surprise; Dec 2026, "
+                "trained on 10 years of data; see ml/dip_rank.py). "
                 "Rules match the backtest: buy at the next day's open, sell at +8% "
                 "(+7.55% after charges), otherwise close after 63 trading days. One "
                 "scan per week is counted. 'Finished' trades are those whose full "

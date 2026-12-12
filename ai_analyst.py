@@ -21,6 +21,9 @@ import db_handler
 import fundamentals
 from ta_engine import fetch_news
 
+# Used when the configured Groq model has been retired (see _call_llm).
+FALLBACK_MODEL = "openai/gpt-oss-120b"
+
 TRADING_ANALYST_SYSTEM_PROMPT = (
     "You are an expert quantitative swing-trading analyst covering "
     "Indian equity markets (NSE). You write concise, specific, "
@@ -315,6 +318,16 @@ def _call_llm(prompt, system_message):
         json=payload,
         timeout=config.LLM_TIMEOUT_SECONDS,
     )
+    # Providers retire models (Groq dropped llama-3.3-70b-versatile). If an old
+    # LLM_MODEL setting points at one, retry once with the current default
+    # instead of losing every AI write-up until someone edits the secrets.
+    if (response.status_code in (400, 404) and "model" in response.text.lower()
+            and ("not_found" in response.text or "does not exist" in response.text
+                 or "decommissioned" in response.text)
+            and "groq.com" in config.LLM_API_URL and config.LLM_MODEL != FALLBACK_MODEL):
+        print(f"[ai_analyst] model {config.LLM_MODEL!r} unavailable - retrying with {FALLBACK_MODEL!r}")
+        response = requests.post(config.LLM_API_URL, headers=headers,
+                                 json={**payload, "model": FALLBACK_MODEL}, timeout=config.LLM_TIMEOUT_SECONDS)
     response.raise_for_status()
     data = response.json()
     content = data["choices"][0]["message"]["content"].strip()

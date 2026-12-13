@@ -220,6 +220,21 @@ def _full_ranks(d, scan_date):
             for i, (_, r) in enumerate(pool.iterrows(), start=1)]
 
 
+WEAK_BREADTH = 0.40   # below this share of stocks over their 200-day average = "weak market" (backtest Dec 2026)
+
+
+def _save_breadth(d, scan_date):
+    """Market breadth for the Shortlist's weak-market banner. Never stops the picks being logged."""
+    try:
+        from ml import dip_rank
+        b, n = dip_rank.market_breadth({t: _FRAMES[t] for t in d["ticker"] if t in _FRAMES})
+        if b is not None:
+            db_handler.save_market_state(scan_date, b, n)
+            print(f"[shadow_picks] market breadth {scan_date}: {b:.1%} of {n} stocks above 200-day average")
+    except Exception as e:
+        print(f"[shadow_picks] market breadth skipped: {e}")
+
+
 def log_todays_picks(tickers=None, run_key=None):
     """
     Logs today's four shadow top-15 lists plus the full 70/30 ranking.
@@ -236,6 +251,7 @@ def log_todays_picks(tickers=None, run_key=None):
             db_handler.set_shadow_run(run_key, "failed", message="no price data loaded")
         return 0
     scan_date = d["scan_date"].max()
+    _save_breadth(d, scan_date)
     if db_handler.has_shadow_picks_for(scan_date):
         print(f"[shadow_picks] {scan_date} already logged")
         if run_key:

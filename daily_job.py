@@ -98,7 +98,7 @@ def cmd_scan():
 # events, per-user watchlists and custom analyses) are left out on purpose:
 # on a public repository, Actions backup files can be downloaded by others.
 BACKUP_TABLES = ["scans", "signals", "sector_trends", "ai_commentary_cache",
-                 "ml_predictions", "shadow_picks", "shadow_ranks", "shadow_runs"]
+                 "ml_predictions", "shadow_picks", "shadow_ranks", "shadow_runs", "market_state"]
 
 
 def cmd_backup(out_dir):

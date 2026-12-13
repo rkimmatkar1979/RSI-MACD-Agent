@@ -94,6 +94,19 @@ def market_series(closes):
     return mkt, mkt / mkt.shift(20) - 1, mret.rolling(20).std(), breadth
 
 
+def market_breadth(frames):
+    """
+    Share of stocks above their 200-day average on the latest date, computed exactly as the
+    backtest's breadth200 (market_series over the same 1-year frames). Returns (breadth, n_stocks).
+    """
+    closes = pd.DataFrame({t: f["Close"] for t, f in frames.items()})
+    if closes.empty:
+        return None, 0
+    b = market_series(closes)[3]
+    v = b.get(closes.index.max())
+    return (None if v is None or pd.isna(v) else float(v)), int(closes.shape[1])
+
+
 def results_features(df, events, mkt_idx):
     """
     events: Series of results announcement timestamps (IST, naive). Same rules as the backtest:

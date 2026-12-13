@@ -366,6 +366,18 @@ def init_db():
                 )
             """)
 
+            # Market breadth per shadow scan date (ml/shadow_picks.py): share of
+            # the scan universe above its 200-day average. Drives the Shortlist's
+            # "weak market" banner (backtest: dips bought in weak weeks did far better).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS market_state (
+                    scan_date TEXT PRIMARY KEY,
+                    breadth200 REAL,
+                    stocks INTEGER,
+                    created_at TEXT NOT NULL
+                )
+            """)
+
             # One row per app scan (keyed by the app's scan_date): whether
             # the background ML-2 shadow run is still running, done or
             # failed - drives the Shortlist health bar and auto-refresh.
@@ -1398,6 +1410,30 @@ def get_shadow_ranks(shadow_scan_date):
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to fetch shadow_ranks for {shadow_scan_date}: {e}")
         return pd.DataFrame(columns=SHADOW_RANKS_COLUMNS)
+
+
+def save_market_state(scan_date, breadth200, stocks):
+    """Market breadth for one scan date (INSERT OR REPLACE). Never raises: the banner is optional."""
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO market_state (scan_date, breadth200, stocks, created_at) VALUES (?, ?, ?, ?)",
+                (str(scan_date), None if breadth200 is None else float(breadth200), int(stocks),
+                 datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            )
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to save market_state {scan_date}: {e}")
+
+
+def get_latest_market_state():
+    """The newest market_state row as a dict, or None."""
+    try:
+        with get_connection() as conn:
+            row = conn.execute("SELECT * FROM market_state ORDER BY scan_date DESC LIMIT 1").fetchone()
+        return dict(row) if row is not None else None
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to fetch market_state: {e}")
+        return None
 
 
 def set_shadow_run(run_key, status, shadow_scan_date=None, message=None):

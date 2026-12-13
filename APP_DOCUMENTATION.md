@@ -220,6 +220,7 @@ Shows the overall market mood: **Risk-On, Risk-Off or Mixed**. It's based on the
 Laid out for quick daily use, including on a phone. Top to bottom:
 
 1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
+   - **🔥 Weak-market banner** (only in weak weeks): when fewer than 40% of the scanned stocks are above their 200-day average, a green banner says it is a good week to buy more dips, with the 10-year numbers (section 10D). It is worked out by the background job after each full scan (`market_state` table) and disappears in normal weeks. Information only: the list is ranked the same.
    - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by Combined #, then score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
@@ -554,7 +555,23 @@ Each was retrained every January using only earlier years (with a 100-day gap), 
 - **They don't pick wilder stocks** (the weighted version's picks swing 1.84% a day against 1.96% for the live score).
 - **What they learned:** buy pullbacks in stocks still in an uptrend. That means a fair dip from the 90-day high but not far below the 52-week high, above the 200-day average, in a strong sector; stocks that fell on results do a little worse.
 - **Not adopted:** each lost in at least one period, so neither passed the bar. The weighted version and trees + surprise are **shadow-tracked** (section 7) and shown in the Shortlist's "Tracked picks" box. Trees + surprise replaced the plain tree version on 12 December 2026, before it had any finished trades. The final models were trained on all 10 years (93,333 dip rows); the surprise inputs live match the tested ones exactly.
+- **Learning from all Nifty 500 stocks** (about twice as many past dips; results on the 250 only): trees + surprise ₹20,049 per 100 trades (+₹1,579 over learning from the 250, z 0.99), but worse in 2023–24 and 2025–26, still lost in 2018; the weighted version got worse. **Not adopted:** both tracked rankings learn from the 250 only.
 - Retrain: `python -m ml.dip_rank --train <rows.pkl>`. The research scripts (10-year download, backtest, inputs, year-by-year test) were run outside the repo.
+
+### Weak-market weeks (December 2026): buy more, don't stop
+A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day average (87 of 429 weeks, 2018 – Sep 2026, in about 8–10 separate sell-offs). Rules were fixed before each test; results on the 250 only.
+
+| Per 100 trades of ₹10,000 | Normal weeks | **Weak weeks** |
+|---|---|---|
+| Live score picks | ₹2,768 | **₹42,541** |
+| Trees + surprise picks | ₹11,671 | **₹45,196** |
+
+- **Skipping weak weeks** (three rules: under 40% breadth, market down over 20 days, market down over 5%) **lost money in every period** for both lists. Rejected.
+- **Buying more in weak weeks passes the full bar.** With trees + surprise, ₹20,000 per trade in weak weeks instead of ₹10,000 added **₹5.9 lakh** over 2018 – Sep 2026 (z 3.56, higher in all five periods); profit per ₹10,000 invested rose from ₹185 to ₹230 and the worst 12 months improved from −₹1.59 lakh to −₹0.90 lakh. Live score picks: +₹5.55 lakh (z 3.43). Buying the top 30 instead of the top 15 in weak weeks did almost as well (picks 16–30 made ₹43,228 per 100 trades).
+- It was not just the 2020 crash: weak weeks made money in 16 of 17 quarters that had them (₹40,873 per 100 trades without Feb – Jul 2020), and only 10 of 87 weak weeks lost money.
+- **Catch:** the most money tied up at once rises from about ₹15 lakh to ₹26 lakh, because weak weeks cluster. With a fixed amount of money it does not help; it needs spare cash kept for sell-offs.
+- **In the app:** the Shortlist shows the 🔥 weak-market banner (section 7) in those weeks. The live breadth matches the backtest's exactly. The Shortlist ranking is unchanged.
+- **Analyst upgrades/downgrades** could not be tested: Yahoo has no rating-change history for Indian stocks.
 
 ## 11. Settings reference
 
@@ -620,6 +637,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile / new dip ranking top 15s after each scan and checks their outcomes |
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
+| `market_state` table | Market breadth (share above the 200-day average) per scan date, saved by `ml/shadow_picks.py`; drives the weak-market banner |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
 | `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |
 | `requirements.txt` | Python packages |

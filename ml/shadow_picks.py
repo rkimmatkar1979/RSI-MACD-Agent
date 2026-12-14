@@ -202,8 +202,12 @@ def pick_variants(d, return_ranked=False):
     n = config.SHORTLIST_MAX_SIZE
     d = _ml_rank(d)
     pool = d[d["ml_rank"].notna()]
-    # "live" mirrors the Shortlist, including its per-sector cap (from 14 Dec 2026).
+    # "live" mirrors the Shortlist, including its per-sector cap and the skip of
+    # recent listings (both from 14 Dec 2026).
     lv = d.assign(shadow_score=d["live"]).sort_values("shadow_score", ascending=False, kind="stable")
+    if config.SHORTLIST_SKIP_LISTED_UNDER_DAYS:
+        import listing
+        lv = lv[~lv["ticker"].isin(listing.recently_listed(lv["ticker"].tolist(), config.SHORTLIST_SKIP_LISTED_UNDER_DAYS))]
     lv = lv[lv.groupby("sector", dropna=False).cumcount() < config.SHORTLIST_MAX_PER_SECTOR]
     out = {"live": lv.head(n),
            "blend_70": pool.assign(shadow_score=0.7 * pool["live"] + 0.3 * pool["ml_rank"]).nlargest(n, "shadow_score"),

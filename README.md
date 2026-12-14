@@ -41,11 +41,18 @@ All tests used the real index members on each date (no survivor bias) and the sa
 | Random dips | 8,179 | 65 |
 | **New ranking: trees + earnings surprise** (tracked) | **18,470** | **69** |
 
-- **Weak-market weeks are the best time to buy dips.** When fewer than 40% of the stocks are above their 200-day average, dips made about **₹45,000 per 100 trades**, against about ₹12,000 in normal weeks. Buying twice as much in those weeks added about ₹5.9 lakh and was better in every period. The app shows a banner in those weeks.
-- **Earnings surprise matters.** Dips after results that beat forecasts recovered better than dips after a miss.
-- **Tried and rejected:** 4-hour candles, skipping dips around results, averaging the two new rankings, training on all Nifty 500 stocks, and skipping weak-market weeks.
+### ✅ Worked (in the app)
+- **Buy more in weak-market weeks.** When fewer than 40% of the stocks are above their 200-day average, dips made about **₹45,000 per 100 trades** against about ₹12,000 in normal weeks; twice the money in those weeks added about ₹5.9 lakh, better in every period. The Shortlist shows a 🔥 banner then.
+- **Max 3 picks per sector:** +₹1,072 per 100 trades; the worst week softened from −32.6% to −27.3%.
+- **Skip stocks listed under 2 years ago** (new listings, demergers): +₹1,296 per 100 trades, also better in the unused 2016–17 years.
 
-The new rankings are **tracked, not adopted**. The Shortlist still uses the live score until the live tracking proves otherwise.
+### 🧪 Promising (tracked live, not yet used)
+- **Trees + earnings surprise ranking:** ₹18,470 vs ₹10,834 per 100 trades; failed the bar only because of 2018.
+
+### ❌ Didn't work
+4-hour candles, skipping results weeks, averaging rankings, training on Nifty 500, skipping weak weeks, analyst ratings (no data), news and promoter pledges, sector-wide dips, sliding position sizes, bounce-back record, crash-risk filter, fastest-profit ranking, P/E vs own history, index exits, India VIX, monthly retraining, global sell-offs.
+
+The full scorecard is in section 10E of [APP_DOCUMENTATION.md](APP_DOCUMENTATION.md).
 
 ## Run it locally
 
@@ -88,7 +95,8 @@ They need the same settings added as repository secrets.
 | `app.py` | The Streamlit app (all tabs) |
 | `scheduler.py` | Scan pipeline: scan → score → AI → save, then background tracking |
 | `ta_engine.py` | Price download (Yahoo Finance) and indicators |
-| `strategy.py` | The score and the shortlist |
+| `strategy.py` | The score and the shortlist (max 3 per sector, skips recent listings) |
+| `listing.py`, `listing_dates.json` | First trading dates for the recent-listing rule |
 | `config.py` | All settings and the stock universe |
 | `ai_analyst.py` | AI write-ups (any OpenAI-compatible API) |
 | `db_handler.py` | SQLite / Turso storage |

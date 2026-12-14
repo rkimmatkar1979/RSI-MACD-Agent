@@ -1,6 +1,6 @@
 # SwingEdge – Full App Documentation
 
-*Last updated: 8 December 2026*
+*Last updated: 14 December 2026*
 
 > **For an AI assistant reading this:** this file is a complete briefing on the SwingEdge app. It covers the owner's goal, how the app works, the exact scoring formula, the current performance numbers (KPIs) and what has already been tested. Read section 1 first: it lists the rules the owner cares about most. Explain things to the owner in **plain words**, with examples and rupee amounts. Avoid jargon. If you must use a technical term, explain it.
 
@@ -22,6 +22,7 @@
     - [10B. ML and combined-score tests](#10b-ml-and-combined-score-tests-december-2026)
     - [10C. Current state](#10c-current-state-9-december-2026)
     - [10D. 10-year tests and new dip rankings](#10d-10-year-tests-and-new-dip-rankings-december-2026)
+    - [10E. Scorecard: what worked and what didn't](#10e-scorecard-what-worked-and-what-didnt-december-2026)
 11. [Settings reference](#11-settings-reference)
 12. [Files and code map](#12-files-and-code-map)
 13. [Known limitations and small issues](#13-known-limitations-and-small-issues)
@@ -198,8 +199,9 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 2. Remove any stock scoring **below 20** (`SHORTLIST_MIN_SCORE`).
 3. Sort from highest to lowest score.
 4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`), with **at most 3 from any one sector** (`SHORTLIST_MAX_PER_SECTOR = 3`, since 14 December 2026): a 4th stock from a full sector is skipped and the next best stock from another sector takes its place. Scores are unchanged. On the 10-year test (2018 – Sep 2026) the cap added about ₹1,072 per 100 trades of ₹10,000 (z 1.94, better in 4 of 5 periods) and softened the worst week from −32.6% to −27.3%; before it, 55% of weeks had more than 3 picks from one sector. The shadow-tracked "live" list uses the same cap.
-5. **Always add Gold and Silver**, whatever their score.
-6. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
+5. **Skip recent listings** (`SHORTLIST_SKIP_LISTED_UNDER_DAYS = 730`, since 14 December 2026): stocks first traded under 2 years ago (new listings and demergers, from `listing_dates.json` via `listing.py`) are left out and the next best stock takes their place. Their dips did worse, also in the unused 2016–17 years; with the sector cap, skipping them added about ₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods). The shadow-tracked "live" list uses the same rule.
+6. **Always add Gold and Silver**, whatever their score.
+7. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
 
 In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
 
@@ -586,6 +588,59 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Breadth turning up / India VIX:* within weak weeks, turning up ₹48,438 vs ₹43,402 and high VIX ₹45,094 vs ₹45,292 – no real difference; 3× sizing on them adds money only because all weak weeks are good (z 2.22 and 2.77, short of the bar).
   - *Recheck of "middle weeks are worst" on unused 2016–17:* middle weeks were the **best** there (₹46,155, 28 weeks) – the pattern did not hold, so it was luck. Not a rule.
   - *Crash risk blended into the ranking:* +₹195 (z 0.13). *Monthly retraining:* +₹1,221 (z 1.04). *Max 3 picks per sector:* +₹65 (z 0.09).
+- **Global sell-offs** (S&P 500 down 2%+ in its last session or 4%+ over 5): dips in those weeks that were *not* already weak weeks did badly (trees + surprise −₹13,172 per 100 trades, 12 weeks); doubling up in them lost money. Rejected.
+- **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236).
+
+## 10E. Scorecard: what worked and what didn't (December 2026)
+
+All tests used the real index members on each date, results on the Nifty 100 + Midcap 150 only, years the models never saw, and a pass bar fixed in advance: at least +₹2,000 per 100 trades of ₹10,000 (or a clear gain for sizing rules), better in every period, and a luck check (z) of 2.9 or more. Details of each test are in section 10D.
+
+### ✅ Worked, and in the app
+
+| Change | Result (per 100 trades of ₹10,000 unless noted) | Where |
+|---|---|---|
+| **Buy more in weak-market weeks** (under 40% of stocks above their 200-day average) | Those weeks made ~₹45,000 vs ~₹12,000; 2× money in them added ₹5.9 lakh over 2018 – Sep 2026, better in every period (z 3.56). Needs up to ~70% more money free at once | 🔥 Shortlist banner |
+| **Max 3 picks per sector** (owner's choice) | +₹1,072 (z 1.94, 4 of 5 periods); worst week −32.6% → −27.3% | Shortlist |
+| **Skip stocks listed under 2 years ago** (owner's choice) | +₹1,296 (z 2.53, 4 of 5 periods); also better in unused 2016–17 | Shortlist |
+| **AI model fallback** | If Groq retires a model, retry with `openai/gpt-oss-120b` | AI write-ups |
+
+### 🧪 Promising, being tracked (not used by the Shortlist)
+
+| Ranking | Result, 2018 – Sep 2026 | Why not adopted |
+|---|---|---|
+| **Trees + earnings surprise** | ₹18,470 vs ₹10,834 for the live score; 69 winners per 100 vs 65; z 3.26 | Lost in 2018 |
+| **Weighted (ridge)** | ₹18,182; z 2.62 | Lost in 2018 and 2025–26 |
+
+Check the ML tab's verdict card after 2–3 months of live tracking before switching the Shortlist.
+
+### ❌ Tested and rejected
+
+| Idea | What happened |
+|---|---|
+| 4-hour candles instead of daily | +0.09% vs +0.12% per trade |
+| Skip dips around results | +₹75 (luck) |
+| Average the two new rankings | No better than one |
+| Train on all Nifty 500 stocks | +₹1,579, but worse in 2023–26 |
+| Skip weak-market weeks | Lost money in every period (the opposite works) |
+| Analyst upgrades/downgrades | No history for Indian stocks on Yahoo |
+| News vs no-news dips; promoter pledges (BSE filings, 5 years) | No real difference; skipping pledges or "bad news" hurt |
+| Buybacks / order wins | +₹520 / +₹424, too small |
+| Sector-wide vs lone dips | Lone dips rare; no gain |
+| Sliding 3× / 2× / 1× / 0.5× sizing | Same profit as the 2× banner, more money tied up |
+| Own bounce-back record | ±₹0 |
+| Crash-risk model (filter or blended) | Real skill (0.61) but +₹428 / +₹195 |
+| Rank by profit per day held | Much worse |
+| P/E vs own history | +₹94 |
+| Index exits / entries | Skipping exits −₹246 |
+| India VIX, breadth turning up | No difference inside weak weeks |
+| "Middle-breadth weeks are worst" | Reversed in unused 2016–17: luck |
+| Monthly retraining | +₹1,221 (z 1.04), not proven |
+| Global (S&P 500) sell-offs | Bad unless India also sells off |
+
+### What the tests taught
+1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.
+2. **When you buy matters most:** market-wide panic weeks are the best dip-buying weeks.
+3. **Company facts help a little** (earnings surprise); news headlines and pledge filings don't.
 
 ## 11. Settings reference
 
@@ -609,6 +664,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SCORE_*` | 10 / 5 / 25 / 30 / 15 / 30 / 5 | Points: Fib key / Fib other / RSI / MACD / MACD early / Swing / Sector |
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
+| `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
 | `GOLD_SILVER_TICKERS` | TATAGOLD.NS, TATSILV.NS | Always on the shortlist |
@@ -652,6 +708,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile / new dip ranking top 15s after each scan and checks their outcomes |
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
+| `listing.py`, `listing_dates.json` | First trading date of each stock, for the "skip recent listings" rule; a stock missing from the file is looked up once on Yahoo |
 | `market_state` table | Market breadth (share above the 200-day average) per scan date, saved by `ml/shadow_picks.py`; drives the weak-market banner |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
 | `SCORING_AND_RESULTS.md` | A shorter plain-language guide to the scoring and results |

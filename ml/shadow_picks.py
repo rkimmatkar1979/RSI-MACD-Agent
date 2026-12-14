@@ -202,7 +202,10 @@ def pick_variants(d, return_ranked=False):
     n = config.SHORTLIST_MAX_SIZE
     d = _ml_rank(d)
     pool = d[d["ml_rank"].notna()]
-    out = {"live": d.assign(shadow_score=d["live"]).nlargest(n, "shadow_score"),
+    # "live" mirrors the Shortlist, including its per-sector cap (from 14 Dec 2026).
+    lv = d.assign(shadow_score=d["live"]).sort_values("shadow_score", ascending=False, kind="stable")
+    lv = lv[lv.groupby("sector", dropna=False).cumcount() < config.SHORTLIST_MAX_PER_SECTOR]
+    out = {"live": lv.head(n),
            "blend_70": pool.assign(shadow_score=0.7 * pool["live"] + 0.3 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "blend_50": pool.assign(shadow_score=0.5 * pool["live"] + 0.5 * pool["ml_rank"]).nlargest(n, "shadow_score"),
            "percentile": d.assign(shadow_score=_percentile_score(d)).nlargest(n, "shadow_score")}

@@ -197,7 +197,7 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 1. Score all 250 stocks.
 2. Remove any stock scoring **below 20** (`SHORTLIST_MIN_SCORE`).
 3. Sort from highest to lowest score.
-4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`).
+4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`), with **at most 3 from any one sector** (`SHORTLIST_MAX_PER_SECTOR = 3`, since 14 December 2026): a 4th stock from a full sector is skipped and the next best stock from another sector takes its place. Scores are unchanged. On the 10-year test (2018 – Sep 2026) the cap added about ₹1,072 per 100 trades of ₹10,000 (z 1.94, better in 4 of 5 periods) and softened the worst week from −32.6% to −27.3%; before it, 55% of weeks had more than 3 picks from one sector. The shadow-tracked "live" list uses the same cap.
 5. **Always add Gold and Silver**, whatever their score.
 6. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
 
@@ -608,6 +608,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SECTOR_TREND_LOOKBACK_DAYS` / `SECTOR_TREND_THRESHOLD` | 10 / 1.5% | Sector tailwind rule |
 | `SCORE_*` | 10 / 5 / 25 / 30 / 15 / 30 / 5 | Points: Fib key / Fib other / RSI / MACD / MACD early / Swing / Sector |
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
+| `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
 | `GOLD_SILVER_TICKERS` | TATAGOLD.NS, TATSILV.NS | Always on the shortlist |

@@ -190,6 +190,10 @@ SCORE_SECTOR_TREND = 5
 
 SHORTLIST_MAX_SIZE = 15
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
+# At most this many Shortlist picks from one sector (owner's choice, Dec 2026). On the
+# 10-year test (2018 - Sep 2026) it added ~Rs 1,072 per 100 trades of Rs 10,000 (z 1.94,
+# better in 4 of 5 periods) and softened the worst week (-32.6% -> -27.3%).
+SHORTLIST_MAX_PER_SECTOR = 3
 
 # ---------------------------------------------------------------------------
 # Chart Analysis Tab

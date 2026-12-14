@@ -501,7 +501,11 @@ def generate_shortlist(tickers=None, progress_callback=None):
     commodities_df = df[is_commodity]
     stocks_df = df[~is_commodity]
 
-    top_stocks = stocks_df.sort_values("score", ascending=False).head(config.SHORTLIST_MAX_SIZE)
+    # Highest scores first, at most SHORTLIST_MAX_PER_SECTOR per sector (the next
+    # best stock from another sector fills the gap). Scores are unchanged.
+    ranked = stocks_df.sort_values("score", ascending=False, kind="stable")
+    in_sector = ranked.groupby("sector", dropna=False).cumcount() + 1
+    top_stocks = ranked[in_sector <= config.SHORTLIST_MAX_PER_SECTOR].head(config.SHORTLIST_MAX_SIZE)
     shortlist_df = pd.concat([top_stocks, commodities_df], ignore_index=True)
     shortlist_df = shortlist_df.sort_values("score", ascending=False).reset_index(drop=True)
 

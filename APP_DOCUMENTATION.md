@@ -580,6 +580,12 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Own bounce-back record:* top third ₹13,098 vs bottom third ₹11,089 per 100 trades; skipping the bottom quarter of picks: ±₹0.
   - *Crash-risk model:* the best stock-level skill so far (0.61 at spotting a 15%+ crash, against 0.51 for spotting winners; riskiest 20% crash 13.2 times per 100 vs 9.2), but skipping them added only +₹428 (z 0.79) and lost in 2023–26.
   - *Ranking by profit per day held:* winners come faster (median 10 days vs 14), but profit per ₹10,000 per 30 days held fell from ₹164 to ₹74 and profit per trade from ₹18,470 to ₹7,239.
+- **Seven more tests** (2018 – Sep 2026, your 250; rules fixed beforehand). None passes:
+  - *P/E vs its own 3-year normal:* cheap dips ₹15,613 per 100 trades, normal ₹12,212, expensive ₹16,531; preferring cheap dips +₹94 (z 0.18). Dips with **no P/E history** (mostly recently listed) made only ₹1,166, and **just-joined** stocks ₹5,295 – seen afterwards, so only something to watch.
+  - *Index exits and entries:* exit-pending dips did *better* (₹16,259); skipping them −₹246. Moved up to Nifty 100: ₹26,511 (340 dips).
+  - *Breadth turning up / India VIX:* within weak weeks, turning up ₹48,438 vs ₹43,402 and high VIX ₹45,094 vs ₹45,292 – no real difference; 3× sizing on them adds money only because all weak weeks are good (z 2.22 and 2.77, short of the bar).
+  - *Recheck of "middle weeks are worst" on unused 2016–17:* middle weeks were the **best** there (₹46,155, 28 weeks) – the pattern did not hold, so it was luck. Not a rule.
+  - *Crash risk blended into the ranking:* +₹195 (z 0.13). *Monthly retraining:* +₹1,221 (z 1.04). *Max 3 picks per sector:* +₹65 (z 0.09).
 
 ## 11. Settings reference
 

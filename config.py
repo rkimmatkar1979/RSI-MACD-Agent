@@ -190,6 +190,15 @@ SCORE_SECTOR_TREND = 5
 
 SHORTLIST_MAX_SIZE = 15
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
+# At most this many Shortlist picks from one sector (owner's choice, Dec 2026). On the
+# 10-year test (2018 - Sep 2026) it added ~Rs 1,072 per 100 trades of Rs 10,000 (z 1.94,
+# better in 4 of 5 periods) and softened the worst week (-32.6% -> -27.3%).
+SHORTLIST_MAX_PER_SECTOR = 3
+# Skip stocks first traded fewer than this many days ago (new listings and demergers;
+# owner's choice, Dec 2026). Their dips did worse, also in the unused 2016-17 years;
+# on the Shortlist (with the sector cap) skipping them added ~Rs 1,296 per 100 trades
+# of Rs 10,000 (z 2.53, better in 4 of 5 periods). 0 turns the rule off.
+SHORTLIST_SKIP_LISTED_UNDER_DAYS = 730
 
 # ---------------------------------------------------------------------------
 # Chart Analysis Tab

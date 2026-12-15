@@ -152,8 +152,16 @@ def _new_rankings(d):
         x = dip_rank.predict(dip_rank.build_inputs(d[["ticker", "sector", "live", "close", "p_fib", "p_rsi",
                                                         "p_macd", "p_swing", "p_sector"]], frames, dates))
         n = config.SHORTLIST_MAX_SIZE
+        variants = list(NEW_RANKINGS)
+        # Yahoo sometimes refuses the earnings requests (HTTP 401/429). Without them the
+        # surprise inputs are empty and the trees + surprise list would be logged
+        # degraded - skip it for the day instead (it is about 85-90% covered normally).
+        coverage = len(dates) / max(len(frames), 1)
+        if coverage < 0.5 and "dip_trees_eps" in variants:
+            variants.remove("dip_trees_eps")
+            print(f"[shadow_picks] earnings data for only {coverage:.0%} of stocks - trees + surprise list skipped today")
         return {v: x.dropna(subset=[v]).assign(shadow_score=lambda t, v=v: t[v]).nlargest(n, "shadow_score")
-                for v in NEW_RANKINGS}
+                for v in variants}
     except Exception as e:
         import traceback
         print(f"[shadow_picks] new dip rankings skipped: {e}")

@@ -25,6 +25,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python daily_job.py backup backup
       - uses: actions/upload-artifact@v4
+        if: always()   # keep the tables that did copy, even if one failed
         with:
           name: swingedge-db-backup-${{ github.run_number }}
           path: backup/

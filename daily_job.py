@@ -101,22 +101,52 @@ BACKUP_TABLES = ["scans", "signals", "sector_trends", "ai_commentary_cache",
                  "ml_predictions", "shadow_picks", "shadow_ranks", "shadow_runs", "market_state"]
 
 
+BACKUP_CHUNK_ROWS = 500
+
+
+def _read_table_in_chunks(conn, table):
+    """Whole table as a DataFrame, read BACKUP_CHUNK_ROWS rows per request. The
+    hosted database answers over HTTP, and one SELECT * of a large table can be
+    refused or time out (the 13 Dec 2026 backup failed at this step)."""
+    frames, last = [], None
+    while True:
+        if last is None:
+            rows = conn.execute(f"SELECT rowid AS _rid, * FROM {table} ORDER BY rowid LIMIT ?",
+                                (BACKUP_CHUNK_ROWS,)).fetchall()
+        else:
+            rows = conn.execute(f"SELECT rowid AS _rid, * FROM {table} WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                                (last, BACKUP_CHUNK_ROWS)).fetchall()
+        if not rows:
+            break
+        frames.append(pd.DataFrame([dict(r) for r in rows]))
+        last = rows[-1]["_rid"]
+        if len(rows) < BACKUP_CHUNK_ROWS:
+            break
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True).drop(columns="_rid")
+
+
 def cmd_backup(out_dir):
     if not _require_cloud_db():
         return 1
     os.makedirs(out_dir, exist_ok=True)
+    counts, failed = {}, {}
     with db_handler.get_connection() as conn:
         existing = {r["name"] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        tables = [t for t in BACKUP_TABLES if t in existing]
-        counts = {}
-        for t in tables:
-            rows = conn.execute(f"SELECT * FROM {t}").fetchall()
-            df = pd.DataFrame([dict(r) for r in rows])
-            df.to_csv(os.path.join(out_dir, f"{t}.csv"), index=False)
-            counts[t] = len(df)
-    _summary("## Database backup\n" + "\n".join(f"- {t}: {n} rows" for t, n in counts.items()))
-    return 0 if counts else 1
+        for t in [t for t in BACKUP_TABLES if t in existing]:
+            # One bad table must not lose the others - carry on and report it.
+            try:
+                df = _read_table_in_chunks(conn, t)
+                df.to_csv(os.path.join(out_dir, f"{t}.csv"), index=False)
+                counts[t] = len(df)
+            except Exception as e:
+                failed[t] = f"{type(e).__name__}: {str(e)[:300]}"
+    lines = [f"- {t}: {n} rows" for t, n in counts.items()]
+    lines += [f"- ❌ {t}: {err}" for t, err in failed.items()]
+    _summary("## Database backup\n" + "\n".join(lines))
+    return 0 if counts and not failed else 1
 
 
 def cmd_verdict(out_file):

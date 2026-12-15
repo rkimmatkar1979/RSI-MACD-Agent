@@ -313,7 +313,7 @@ Three scheduled jobs in `.github/workflows/`, all running `daily_job.py`. The da
 | Job | When | What it does |
 |---|---|---|
 | **Daily scan** (`daily-scan.yml`) | Mon–Fri, about 16:30 IST | Runs the full scan, exactly like "Run Full Scan Now", and waits for the ML tracking to finish. **Fails (→ email)** if fewer than 245 of 252 stocks load, ML-2 doesn't finish, or the shortlist is empty. The run's page shows today's top 15 with close, +8.5% target and Combined #. Can also be started by hand ("Run workflow"). |
-| **Weekly backup** (`weekly-backup.yml`) | Sunday 09:00 IST | Copies the trading-data tables (scans, signals, sector trends, AI text, ML predictions, shadow tracking) to CSV files, kept 90 days. Download from the run's page under "Artifacts". Tables with email addresses (logins, usage events, watchlists, custom analyses) are left out, because the repository is public. |
+| **Weekly backup** (`weekly-backup.yml`) | Sunday 09:00 IST | Copies the trading-data tables (scans, signals, sector trends, AI text, ML predictions, shadow tracking) to CSV files, kept 90 days. Download from the run's page under "Artifacts". Tables are read 500 rows at a time; if one table fails, the others are still saved and the run page names the failed table and its error. Tables with email addresses (logins, usage events, watchlists, custom analyses) are left out, because the repository is public. |
 | **Monthly ML verdict** (`monthly-verdict.yml`) | 1st of the month | Posts the verdict-card numbers as a new GitHub issue, which GitHub emails to you. |
 
 **Needs, in GitHub → Settings → Secrets and variables → Actions:** `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (required: the jobs refuse to run without the cloud database, since a local file would vanish after the run), plus `LLM_API_KEY`, `LLM_API_URL` and `LLM_MODEL` for the AI write-ups (optional). The online app must use the same Turso database to see the results.
@@ -589,7 +589,8 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Recheck of "middle weeks are worst" on unused 2016–17:* middle weeks were the **best** there (₹46,155, 28 weeks) – the pattern did not hold, so it was luck. Not a rule.
   - *Crash risk blended into the ranking:* +₹195 (z 0.13). *Monthly retraining:* +₹1,221 (z 1.04). *Max 3 picks per sector:* +₹65 (z 0.09).
 - **Global sell-offs** (S&P 500 down 2%+ in its last session or 4%+ over 5): dips in those weeks that were *not* already weak weeks did badly (trees + surprise −₹13,172 per 100 trades, 12 weeks); doubling up in them lost money. Rejected.
-- **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236).
+- **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236). *Added to the Shortlist at the owner's request (section 6).*
+- **Entry and exit tests** (₹10,000 budget per pick, unspent money = ₹0): *buying in two halves* (second half 5% lower within 20 days) −₹3,689 per 100 picks on the Shortlist, −₹4,969 on trees + surprise; *a buy order 1% / 2% below the open* filled only 58% / 26% of the time and lost −₹5,053 / −₹9,790 (Shortlist). *Averaging 10 tree models* changed 2–3 picks a week and −₹508. **Holding likely runners to +15%** (a separate model, skill 0.59, flags the top third of picks; their target becomes +15%): trees + surprise **+₹4,310 per 100 picks, z 2.94**, better in 2019–26 but flat in 2018 (−₹1 per pick), so it misses the every-period rule by a hair; on the Shortlist +₹1,258 (z 0.72). Holding longer also ties money up longer. Not adopted; worth revisiting if trees + surprise is ever switched on.
 
 ## 10E. Scorecard: what worked and what didn't (December 2026)
 
@@ -636,6 +637,9 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | "Middle-breadth weeks are worst" | Reversed in unused 2016–17: luck |
 | Monthly retraining | +₹1,221 (z 1.04), not proven |
 | Global (S&P 500) sell-offs | Bad unless India also sells off |
+| Buying in two halves; buy orders below the open | Both lost money: the dips that fall further keep falling, and good dips don't come back down |
+| Averaging 10 tree models | No gain |
+| Hold likely runners to +15% | Trees + surprise +₹4,310 (z 2.94) but flat in 2018 – closest miss; not used |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.
@@ -708,6 +712,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/shadow_picks.py` | Shadow tracking: records live / combined / percentile / new dip ranking top 15s after each scan and checks their outcomes |
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
+| `company_names.json` | Company name of each stock, used to search Google News for headlines |
 | `listing.py`, `listing_dates.json` | First trading date of each stock, for the "skip recent listings" rule; a stock missing from the file is looked up once on Yahoo |
 | `market_state` table | Market breadth (share above the 200-day average) per scan date, saved by `ml/shadow_picks.py`; drives the weak-market banner |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |
@@ -727,7 +732,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 - **Outdated labels in `app.py`:** the sidebar caption says "Nifty 200 + Gold/Silver" and the scan progress title says "Scanning Nifty 100…". The universe is actually Nifty 100 + Midcap 150.
 - **NSE holidays:** the scheduled scan only skips weekends. On an exchange holiday it re-scans the last session's prices under that day's date; ML tracking isn't duplicated (it's keyed by the price date).
 - **Portfolio Analyzer** recommends only established funds (₹1,000 Cr+, ₹5,000 Cr+ for liquid, with a 5-year record where the category has enough such funds). It judges funds on past returns, which can change, and doesn't know about tax, the person's other savings, or when each unit was bought (so exit loads on moving money are a reminder, not a calculation).
-- **"Why it dropped"** is the LLM's reading of recent headlines and price numbers. Yahoo's news can be thin or down, in which case it says "No clear company news". Treat it as a hint, not a fact.
+- **"Why it dropped"** is the LLM's reading of recent headlines and price numbers. Headlines come from Yahoo Finance, or Google News when Yahoo has none (Yahoo's news for NSE stocks has been down since December 2026); only headlines naming the company are kept, but a name shared with something else (e.g. "Lupin") can still let an odd one through. With no headlines it says "No clear company news". Treat it as a hint, not a fact.
 - **Fund overlap** uses last month's disclosed holdings, so it lags real portfolios by a few weeks.
 - **Mutual fund exit loads:** only 64 of the biggest funds were checked by hand; the rest show a typical value for their category, which can be wrong for a particular fund. The hand-checked ones can also go stale; re-check them now and then and update `MF_EXIT_LOADS_CHECKED`. The NAV and expense-ratio sites are free community services with no guarantee; if one is down, that column shows "—". A few new funds have no expense ratio or size in Kuvera's data, so they sort last.
 - **Heads-up data** depends on Yahoo's results calendar (some companies have no date listed) and NSE's public price-band file. If either can't be reached, those flags are simply missing.

@@ -591,6 +591,8 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
 - **Global sell-offs** (S&P 500 down 2%+ in its last session or 4%+ over 5): dips in those weeks that were *not* already weak weeks did badly (trees + surprise −₹13,172 per 100 trades, 12 weeks); doubling up in them lost money. Rejected.
 - **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236). *Added to the Shortlist at the owner's request (section 6).*
 - **Entry and exit tests** (₹10,000 budget per pick, unspent money = ₹0): *buying in two halves* (second half 5% lower within 20 days) −₹3,689 per 100 picks on the Shortlist, −₹4,969 on trees + surprise; *a buy order 1% / 2% below the open* filled only 58% / 26% of the time and lost −₹5,053 / −₹9,790 (Shortlist). *Averaging 10 tree models* changed 2–3 picks a week and −₹508. **Holding likely runners to +15%** (a separate model, skill 0.59, flags the top third of picks; their target becomes +15%): trees + surprise **+₹4,310 per 100 picks, z 2.94**, better in 2019–26 but flat in 2018 (−₹1 per pick), so it misses the every-period rule by a hair; on the Shortlist +₹1,258 (z 0.72). Holding longer also ties money up longer. Not adopted; worth revisiting if trees + surprise is ever switched on.
+- **Ideas from published research** (15 Dec 2026), same trees + surprise inputs, retrained each year: *XGBoost in rank mode* (learns which stock beats which on the same date, as in learning-to-rank papers) −₹1,674 per 100 picks vs the normal trees model (z −0.86); the *top-15-focused* rank mode −₹7,255. *Training on "hits +8% within 63 days: yes/no"* picked more winners (72.5 vs 68.5 per 100) but **made less money** (−₹3,296, z −1.33): it favours safe, small-bounce dips and misses the big rebounds. None passes; the existing money-target trees model stays best.
+- **Luck check across everything tested** (deflated-Sharpe idea): with about 45 ideas tried, the best of 45 useless ideas would typically reach z ≈ 2.2, and a strict 5% bar is z ≈ 3.05. Chance each rule is real: weak-market banner **~91%**, trees + surprise ranking ~85%, skip recent listings ~62%, max 3 per sector ~38%. The sector cap is best seen as a safety rule (smaller worst week), not a profit rule.
 
 ## 10E. Scorecard: what worked and what didn't (December 2026)
 
@@ -640,11 +642,15 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | Buying in two halves; buy orders below the open | Both lost money: the dips that fall further keep falling, and good dips don't come back down |
 | Averaging 10 tree models | No gain |
 | Hold likely runners to +15% | Trees + surprise +₹4,310 (z 2.94) but flat in 2018 – closest miss; not used |
+| XGBoost "rank mode" (learning to rank) | −₹1,674 / −₹7,255 vs the normal trees model |
+| Train on "hits +8%: yes/no" | More winners (72.5 vs 68.5 per 100) but −₹3,296: misses the big rebounds |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.
 2. **When you buy matters most:** market-wide panic weeks are the best dip-buying weeks.
 3. **Company facts help a little** (earnings surprise); news headlines and pledge filings don't.
+4. **More winners is not more money:** a model tuned to hit +8% more often picked more winners but earned less. The model is judged on rupees, not on hit rate.
+5. **How sure are we?** After ~45 ideas, the weak-market banner (~91%) and trees + surprise (~85%) are very likely real; skipping recent listings (~62%) and the sector cap (~38%) are closer to a coin toss and were kept as the owner's choice.
 
 ## 11. Settings reference
 

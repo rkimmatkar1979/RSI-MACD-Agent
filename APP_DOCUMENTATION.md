@@ -589,7 +589,8 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Recheck of "middle weeks are worst" on unused 2016–17:* middle weeks were the **best** there (₹46,155, 28 weeks) – the pattern did not hold, so it was luck. Not a rule.
   - *Crash risk blended into the ranking:* +₹195 (z 0.13). *Monthly retraining:* +₹1,221 (z 1.04). *Max 3 picks per sector:* +₹65 (z 0.09).
 - **Global sell-offs** (S&P 500 down 2%+ in its last session or 4%+ over 5): dips in those weeks that were *not* already weak weeks did badly (trees + surprise −₹13,172 per 100 trades, 12 weeks); doubling up in them lost money. Rejected.
-- **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236).
+- **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236). *Added to the Shortlist at the owner's request (section 6).*
+- **Entry and exit tests** (₹10,000 budget per pick, unspent money = ₹0): *buying in two halves* (second half 5% lower within 20 days) −₹3,689 per 100 picks on the Shortlist, −₹4,969 on trees + surprise; *a buy order 1% / 2% below the open* filled only 58% / 26% of the time and lost −₹5,053 / −₹9,790 (Shortlist). *Averaging 10 tree models* changed 2–3 picks a week and −₹508. **Holding likely runners to +15%** (a separate model, skill 0.59, flags the top third of picks; their target becomes +15%): trees + surprise **+₹4,310 per 100 picks, z 2.94**, better in 2019–26 but flat in 2018 (−₹1 per pick), so it misses the every-period rule by a hair; on the Shortlist +₹1,258 (z 0.72). Holding longer also ties money up longer. Not adopted; worth revisiting if trees + surprise is ever switched on.
 
 ## 10E. Scorecard: what worked and what didn't (December 2026)
 
@@ -636,6 +637,9 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | "Middle-breadth weeks are worst" | Reversed in unused 2016–17: luck |
 | Monthly retraining | +₹1,221 (z 1.04), not proven |
 | Global (S&P 500) sell-offs | Bad unless India also sells off |
+| Buying in two halves; buy orders below the open | Both lost money: the dips that fall further keep falling, and good dips don't come back down |
+| Averaging 10 tree models | No gain |
+| Hold likely runners to +15% | Trees + surprise +₹4,310 (z 2.94) but flat in 2018 – closest miss; not used |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.

@@ -69,22 +69,105 @@ def _parse_screener_section(rows, header_cells) -> tuple[dict, list] | None:
     return (data, last4) if data else None
 
 
-@st.cache_data(ttl=604800, show_spinner=False)
-def _scrape_screener_page(ticker: str) -> dict:
-    """Fetch screener.in once per ticker and parse both Shareholding and Cash Flow sections.
+# screener.in stops answering when it gets many requests at once (a scan's
+# prefetch + AI write-ups used to ask for 8 pages in parallel), so at most two
+# pages are fetched at a time, and a stock that just failed is not retried for
+# a few minutes.
+_SCREENER_SLOTS = threading.BoundedSemaphore(2)
+_SCREENER_FAILED = {}           # ticker -> time of last failed fetch
+_SCREENER_RETRY_AFTER = 600     # seconds
+# When screener.in doesn't answer at all (timeout / refused connection) every
+# stock would wait for its own timeouts - skip the site for everyone for a while
+# and show Yahoo's figures straight away instead.
+_SCREENER_DOWN_UNTIL = [0.0]
 
-    Returns {"shareholding": (data, cols) | None, "cashflow": (data, cols) | None}.
-    Single HTTP request covers what used to be two separate fetches.
-    """
+
+def _num(text):
+    try:
+        return float(str(text).replace(",", "").replace("%", "").replace("₹", "").replace("Cr.", "").strip())
+    except ValueError:
+        return None
+
+
+def _parse_top_ratios(soup) -> dict:
+    """screener.in's headline ratios, e.g. {"Stock P/E": 25.3, "ROE": 18.2, ...} (percent values as numbers)."""
+    out = {}
+    ul = soup.find("ul", id="top-ratios")
+    for li in (ul.find_all("li") if ul else []):
+        name, num = li.find("span", class_="name"), li.find("span", class_="number")
+        if name and num:
+            out[name.get_text(strip=True)] = _num(num.get_text(strip=True))
+    return out
+
+
+def _parse_about(soup) -> str | None:
+    box = soup.select_one(".company-profile .about") or soup.select_one("div.about")
+    text = box.get_text(" ", strip=True) if box else ""
+    return text or None
+
+
+def _latest_debt_to_equity(section) -> tuple[float | None, bool]:
+    """(borrowings / shareholders' equity from the latest balance sheet, is_bank). Banks list
+    customer deposits separately; their ratio counts borrowings only."""
+    table = section.find("table") if section else None
+    if not table:
+        return None, False
+    rows = {}
+    for row in table.find_all("tr")[1:]:
+        cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
+        if cells:
+            rows[cells[0].rstrip("+").strip()] = [_num(c) for c in cells[1:]]
+    debt = rows.get("Borrowings") or rows.get("Borrowing")
+    cap, res = rows.get("Equity Capital"), rows.get("Reserves")
+    if not (debt and cap and res):
+        return None, "Deposits" in rows
+    for d, c, r in zip(reversed(debt), reversed(cap), reversed(res)):
+        if d is not None and c is not None and r is not None and (c + r) > 0:
+            return d / (c + r), "Deposits" in rows
+    return None, "Deposits" in rows
+
+
+def _fetch_screener_page(ticker: str) -> dict:
+    """One screener.in page -> shareholding, cash flow, headline ratios, debt/equity and the
+    "About" text. Raises when the page can't be fetched, so the cached wrapper below never
+    stores a failure (a failed fetch used to show "not available" for a whole week)."""
+    import time
+
+    if time.time() < _SCREENER_DOWN_UNTIL[0]:
+        raise RuntimeError("screener.in not answering - skipped for a few minutes")
+    last = _SCREENER_FAILED.get(ticker)
+    if last and time.time() - last < _SCREENER_RETRY_AFTER:
+        raise RuntimeError("screener.in failed recently - waiting before retrying")
     slug = _ticker_to_screener(ticker)
-    result: dict = {"shareholding": None, "cashflow": None}
-    for suffix in ("/consolidated/", "/"):
-        try:
-            url = f"https://www.screener.in/company/{slug}{suffix}"
-            r = _get_session().get(url, timeout=10)
+    err = None
+    with _SCREENER_SLOTS:
+        if time.time() < _SCREENER_DOWN_UNTIL[0]:       # went down while this one was queued
+            raise RuntimeError("screener.in not answering - skipped for a few minutes")
+        for suffix in ("/consolidated/", "/"):
+            for attempt in range(2):
+                try:
+                    r = _get_session().get(f"https://www.screener.in/company/{slug}{suffix}", timeout=(5, 15))
+                except (requests.ConnectionError, requests.Timeout) as e:
+                    _SCREENER_DOWN_UNTIL[0] = time.time() + _SCREENER_RETRY_AFTER
+                    raise RuntimeError(f"screener.in not answering ({type(e).__name__}) - skipped for 10 minutes") from e
+                except requests.RequestException as e:
+                    err = e
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                if r.status_code == 429:
+                    err = RuntimeError("screener.in: too many requests")
+                    time.sleep(5 * (attempt + 1))
+                    continue
+                break
+            else:
+                continue
             if r.status_code != 200:
+                err = RuntimeError(f"screener.in HTTP {r.status_code}")
                 continue
             soup = BeautifulSoup(r.text, "html.parser")
+            result = {"shareholding": None, "cashflow": None, "ratios": _parse_top_ratios(soup),
+                      "about": _parse_about(soup), "debt_to_equity": None, "is_bank": False}
+            result["debt_to_equity"], result["is_bank"] = _latest_debt_to_equity(soup.find("section", id="balance-sheet"))
             for section in soup.find_all("section"):
                 h2 = section.find("h2")
                 if not h2:
@@ -104,10 +187,28 @@ def _scrape_screener_page(ticker: str) -> dict:
                 parsed = _parse_screener_section(rows, header_cells)
                 if parsed:
                     result["shareholding" if is_sh else "cashflow"] = parsed
-            break  # page fetched successfully; no need to try non-consolidated fallback
-        except Exception as e:
-            print(f"[fundamentals] screener scrape failed for {ticker}: {e}")
-    return result
+            # A consolidated page with no tables (company has no subsidiaries) -> try the standalone page.
+            if suffix == "/consolidated/" and result["cashflow"] is None and result["shareholding"] is None:
+                continue
+            _SCREENER_FAILED.pop(ticker, None)
+            return result
+    _SCREENER_FAILED[ticker] = time.time()
+    raise RuntimeError(f"screener.in page unavailable for {ticker}: {err}")
+
+
+@st.cache_data(ttl=604800, show_spinner=False)
+def _scrape_screener_page_cached(ticker: str) -> dict:
+    return _fetch_screener_page(ticker)
+
+
+def _scrape_screener_page(ticker: str) -> dict:
+    """Cached for a week when the fetch works; on failure returns empty parts (not cached)."""
+    try:
+        return _scrape_screener_page_cached(ticker)
+    except Exception as e:
+        print(f"[fundamentals] screener scrape failed for {ticker}: {e}")
+        return {"shareholding": None, "cashflow": None, "ratios": {}, "about": None,
+                "debt_to_equity": None, "is_bank": False}
 
 
 def _screener_to_df(raw) -> pd.DataFrame | None:
@@ -130,50 +231,87 @@ def get_screener_cashflow(ticker: str) -> pd.DataFrame | None:
 
 
 @st.cache_data(ttl=604800, show_spinner=False)
+def _yahoo_basics(ticker: str):
+    """Yahoo part of the company basics (info, quarterly P&L, annual cash flow), fetched in parallel."""
+    def _fetch_info():
+        try:
+            return yf.Ticker(ticker).info or {}
+        except Exception:
+            return {}
+
+    def _fetch_q_pl():
+        try:
+            return yf.Ticker(ticker).quarterly_income_stmt
+        except Exception:
+            return pd.DataFrame()
+
+    def _fetch_annual_cf():
+        try:
+            return yf.Ticker(ticker).cashflow
+        except Exception:
+            return pd.DataFrame()
+
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_info, f_qpl, f_cf = ex.submit(_fetch_info), ex.submit(_fetch_q_pl), ex.submit(_fetch_annual_cf)
+        return f_info.result(), f_qpl.result(), f_cf.result()
+
+
+def _short_description(text, max_chars=420):
+    """First sentences of a company profile, cut at a sentence end near max_chars."""
+    import re
+    if not text:
+        return None
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    return (cut[:end + 1] if end > 120 else cut.rsplit(" ", 1)[0] + "…").strip()
+
+
 def get_company_basics(ticker: str):
     """
     Returns a dict with:
-      info              — yfinance .info dict (key ratios, metadata)
+      info              — yfinance .info dict, with gaps filled from screener.in and two extra keys:
+                          "debt_to_equity_x" (borrowings / equity, e.g. 0.45) and "is_bank"
+      description       — a few sentences on what the company does (screener.in, else Yahoo)
       quarterly_pl      — quarterly income statement (last 4 quarters)
       annual_cashflow   — annual cash flow from yfinance (fallback)
       screener_cashflow — annual cash flow from screener.in (primary)
       shareholding      — quarterly Promoter/FII/DII/Public % from screener.in
     Returns None on failure.
 
-    yfinance calls (info, quarterly P&L, annual CF) and the screener.in fetch
-    run in parallel — wall time ≈ slowest single call rather than their sum.
+    Yahoo and screener.in are cached separately (a week each), so a screener.in
+    hiccup is retried on the next view instead of being remembered for a week.
     """
     try:
-        def _fetch_info():
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_yahoo, f_scr = ex.submit(_yahoo_basics, ticker), ex.submit(_scrape_screener_page, ticker)
+            (info, q_pl, annual_cf), screener = f_yahoo.result(), f_scr.result()
+        info = dict(info)
+        ratios = screener.get("ratios") or {}
+        # Fill Yahoo's gaps from screener.in's headline ratios.
+        if info.get("returnOnEquity") is None and ratios.get("ROE") is not None:
+            info["returnOnEquity"] = ratios["ROE"] / 100
+        if info.get("trailingPE") is None and ratios.get("Stock P/E") is not None:
+            info["trailingPE"] = ratios["Stock P/E"]
+        if info.get("marketCap") is None and ratios.get("Market Cap") is not None:
+            info["marketCap"] = ratios["Market Cap"] * 1e7           # screener: Rs crore
+        if info.get("dividendYield") is None and ratios.get("Dividend Yield") is not None:
+            info["dividendYield"] = ratios["Dividend Yield"]
+        # Debt-to-equity as a plain multiple: latest balance sheet on screener.in, else Yahoo's
+        # figure (which Yahoo gives x100, e.g. 45.2 for 0.45).
+        de = screener.get("debt_to_equity")
+        if de is None and info.get("debtToEquity") is not None:
             try:
-                return yf.Ticker(ticker).info or {}
-            except Exception:
-                return {}
-
-        def _fetch_q_pl():
-            try:
-                return yf.Ticker(ticker).quarterly_income_stmt
-            except Exception:
-                return pd.DataFrame()
-
-        def _fetch_annual_cf():
-            try:
-                return yf.Ticker(ticker).cashflow
-            except Exception:
-                return pd.DataFrame()
-
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            f_info = ex.submit(_fetch_info)
-            f_qpl = ex.submit(_fetch_q_pl)
-            f_cf = ex.submit(_fetch_annual_cf)
-            f_screener = ex.submit(_scrape_screener_page, ticker)
-            info = f_info.result()
-            q_pl = f_qpl.result()
-            annual_cf = f_cf.result()
-            screener = f_screener.result()
-
+                de = float(info["debtToEquity"]) / 100
+            except (TypeError, ValueError):
+                de = None
+        info["debt_to_equity_x"] = de
+        info["is_bank"] = bool(screener.get("is_bank"))
         return {
             "info": info,
+            "description": _short_description(screener.get("about") or info.get("longBusinessSummary")),
             "quarterly_pl": q_pl,
             "annual_cashflow": annual_cf,
             "screener_cashflow": _screener_to_df(screener.get("cashflow")),
@@ -189,4 +327,4 @@ def prefetch_all(tickers):
     each spawning 4 inner workers for yfinance + screener — runs once per scan
     then hits cache for the rest of the week)."""
     with ThreadPoolExecutor(max_workers=min(len(tickers), 8)) as ex:
-        list(ex.map(get_company_basics, tickers))
+        list(ex.map(get_company_basics, tickers))   # screener.in itself is limited to 2 at a time

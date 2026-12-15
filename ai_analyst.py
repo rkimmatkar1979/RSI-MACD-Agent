@@ -203,7 +203,7 @@ def _format_fundamentals(tickers):
             f"{ticker} | Promoter holding: {promoter_str} | "
             f"Revenue: {revenue_str} | Net Profit: {profit_str} | "
             f"ROE: {_pct(info.get('returnOnEquity'))} | "
-            f"D/E: {_num(info.get('debtToEquity'))} | "
+            f"Debt/Equity: {_num(info.get('debt_to_equity_x')) + 'x' if info.get('debt_to_equity_x') is not None else '—'} | "
             f"P/E (TTM): {_num(info.get('trailingPE'))}"
         )
     return "\n".join(lines)

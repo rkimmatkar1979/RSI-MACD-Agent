@@ -921,6 +921,16 @@ def _render_company_basics(basics, include_cashflow=True):
         out = out.apply(pd.to_numeric, errors="coerce") / 1e7
         return out.round(0)
 
+    def _de():
+        val = info.get("debt_to_equity_x")
+        if val is None:
+            return "—"
+        return f"{float(val):.2f}×"
+
+    # --- What the company does ---
+    if basics.get("description"):
+        st.markdown(f"**About:** {basics['description']}")
+
     # --- Key ratios (wrapping tiles - never cut off in a narrow column) ---
     _stat_tiles([
         ("Market Cap", _mcap("marketCap"), None),
@@ -928,7 +938,7 @@ def _render_company_basics(basics, include_cashflow=True):
         ("P/B", _v("priceToBook"), None),
         ("EPS (TTM)", _v("trailingEps"), None),
         ("ROE", _pct("returnOnEquity"), None),
-        ("D/E Ratio", _v("debtToEquity"), None),
+        ("Debt / Equity", _de(), "borrowings only (bank)" if info.get("is_bank") else None),
         ("Profit Margin", _pct("profitMargins"), None),
         # yfinance gives dividendYield already in percent (0.07 = 0.07%), unlike the other ratios.
         ("Dividend Yield", _v("dividendYield", "{:.2f}%"), None),

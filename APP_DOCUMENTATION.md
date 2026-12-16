@@ -223,16 +223,15 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 
 1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
    - **🔥 Weak-market banner** (only in weak weeks): when fewer than 40% of the scanned stocks are above their 200-day average, a green banner says it is a good week to buy more dips, with the 10-year numbers (section 10D). It is worked out by the background job after each full scan (`market_state` table) and disappears in normal weeks. Information only: the list is ranked the same.
-   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by Combined #, then score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
+   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
-   - **Combined #**, the first column: the stock's position on the combined score (70% live + 30% ML-2 rank). `✅ #3` means inside the combined top 15, `#23` outside it, `— no dip` not ranked by ML-2 (less than 5% below its 90-day high), `⏳` still computing.
    - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
-   - **Score** (today's live score), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
-   - **Row order:** pinned ⭐ stocks first, then by Combined #. Stocks with no combined position come last, by live score. **This only changes the order. Which 15 stocks are on the shortlist is still decided by the live score alone.**
+   - **Score** (today's score out of 100; the only ranking on the page), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
+   - **Row order:** pinned ⭐ stocks first, then by **Score**, highest first. The Score alone decides the order and which 15 stocks are on the shortlist (owner's choice, 16 Dec 2026: one number, no second ranking on the page).
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
-   - Header `<Ticker> (<Sector>) — Live Score <X>/100`, the ☆ Pin button, and the stock's combined score, ML rank and whether it's in the combined top 15.
+   - Header `<Ticker> (<Sector>) — Live Score <X>/100`, and the ☆ Pin button.
    - A blue **"📰 Why it dropped (AI, from recent news)"** line: one sentence on whether the fall looks like company news, the whole sector falling, or no clear reason (broad market). Written by the LLM once per scan for all shortlisted stocks on a background thread, from each stock's recent headlines plus its distance from the 90-day and 52-week highs and its sector's 10-day move. Hidden when no LLM key is set or the call fails. **Information only: it never changes a score or the shortlist.**
    - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
    - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
@@ -242,15 +241,15 @@ Laid out for quick daily use, including on a phone. Top to bottom:
    - screener.in stops answering when asked for many pages at once, so the app asks for at most two at a time, never stores a failed lookup (it used to show "not available" for a week after one failure), and if the site doesn't answer it skips it for 10 minutes and shows Yahoo's figures straight away.
 6. **Chart analysis**, full page width: a 3-month candle chart with volume, RSI, MACD and Fibonacci levels.
 7. **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
-8. **🧪 Tracked picks (being tested, not proven):** a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
-   - **Live 70% + ML 30%:** the combined score (see section 10B).
+8. **🧪 Test lists** (collapsed; tracked in the background, they don't change your Score or Shortlist): a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
+   - **Live 70% + ML 30%:** 70% live score + 30% ML-2 rank (see section 10B).
    - **New: weighted** and **New: trees + surprise:** the two new dip rankings from the 10-year tests (see section 10D), with price and +8.5% target.
 9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
 10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
 
-- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values (and the 📰 "Why it dropped" lines) arrive, then stops. The selected stock stays selected even when the rows re-sort.
+- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the 📰 "Why it dropped" lines and the test lists arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
-- **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
+- **Card view:** one compact card per stock (ticker, score, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
 
 ### 💰 Mutual Funds tab (everyone sees it)
 Completely separate from the stock screen: nothing here touches the score or the Shortlist. Direct plan, growth option only.
@@ -496,7 +495,7 @@ Percentile scoring (rule-based) over the whole backtest:
 | 3 | Percentile scoring | +2 winners per 100, only +₹677 | Being tracked live |
 | 4 | Logistic regression (ML-1) | More winners, lost money | Rejected |
 | 5 | Tree models and ranker (ML-2 / ML-3) | ML-2 best overall; ranker lost money | ML-2 being tracked live |
-| 6 | Rule + ML blend | Live + ML-2 at 70/30 and 50/50 made the most | **Being tracked live** and shown in "Combined picks" |
+| 6 | Rule + ML blend | Live + ML-2 at 70/30 and 50/50 made the most | **Being tracked live** in the "🧪 Test lists" section |
 
 ---
 
@@ -664,6 +663,7 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | Stock's own bounce record (share of its past dips that reached +8%) | Shortlist +₹8, trees +₹151 to +₹246 (z under 0.3). Stocks that bounced often do reach +8% more (69 vs 62 per 100) but also have more deep losers (11.0 vs 9.3) – they are simply jumpier stocks, so the money evens out |
 | Bounce record compared only among equally jumpy stocks | Winners up (64 → 68 per 100) with no extra deep losers, but money small and uneven: Shortlist +₹240 (2016–17 −₹2,156), trees +₹278 (z 0.35) |
 | Earnings skips on the Shortlist: dips right after a miss / companies beating 0–1 of last 4 results / weakest-earnings sectors / all three | +₹84 / −₹519 / +₹1,041 (z 1.52, fewer deep losers) / −₹152. Trees + surprise with beat streak and sector beat share added: +₹3. The facts themselves matter (dips right after a beat made ₹18,160 vs ₹10,608; 4-of-4 beaters ₹18,394 vs ₹5,764 for 0-of-4), but trees + surprise already uses them – that is where its edge comes from |
+| Top-10 Shortlist with P/E and debt points in the score (D/E < 0.5 +5, > 1.5 −5; P/E ≤ sector median +5, > 2× or loss-making −5), and/or skip stocks under ₹100 (actual price, splits undone) | vs top 10 today (₹15,026): P/E & debt points +₹1,338 (z 0.88; 2018 and 2025–26 worse), under-₹100 skip +₹757 (z 0.86), both +₹450. Fewer deep losers (8.4 → 7.8–8.0) but too small and uneven. Under-₹100 dips: more winners (72 vs 66 per 100) but more deep losers (12.0 vs 8.5) |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.

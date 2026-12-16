@@ -1174,8 +1174,8 @@ def _render_health_bar(scan_date, scan_ts, ml):
 
 _TRACKED_LISTS = {
     "Live 70% + ML 30%": ("blend_70",
-        "Your normal top 15 (above) uses only the live score. This list is what a **combined score** would "
-        "pick: **70% your live score + 30% the ML model's ranking** (ML only ranks stocks at least 5% below "
+        "Your normal top 15 (above) uses only the live score. This test list "
+        "ranks by **70% your live score + 30% the ML model's ranking** (ML only ranks stocks at least 5% below "
         "their 90-day high). In past-data tests (Jul 2024 – Sep 2026) it made about ₹3,700 per 100 trades of "
         "₹10,000, against about ₹1,100 for the live score, mostly by losing less in weak markets. **It isn't "
         "proven yet:** it beat the live score in only about half the weeks, so it's being tracked on new data."),
@@ -1229,7 +1229,7 @@ def _render_combined_picks(scan_date, signals_df, ml=None):
         view = pd.DataFrame({
             "#": combo["rank"].astype(int),
             "Stock": combo["ticker"].str.replace(".NS", "", regex=False),
-            "Combined score": combo["score"].round(1),
+            "70/30 value": combo["score"].round(1),
             "Live score": combo["live_score"].round(1),
             "ML rank (0-100)": combo["ml_rank"].round(0).astype(int),
         })
@@ -1819,9 +1819,7 @@ def _render_daily_summary(signals, ml_info, flags, watchlist, drops):
     needs no scrolling. Information only; reuses numbers shown elsewhere.
     """
     stocks = signals[~signals["ticker"].isin(config.GOLD_SILVER_TICKERS)].copy()
-    stocks["_rank"] = stocks["ticker"].map(lambda t: ml_info[t]["rank"] if ml_info[t]["rank"] is not None
-                                           else float("inf"))
-    top = stocks.sort_values(["_rank", "score"], ascending=[True, False]).head(3)
+    top = stocks.sort_values("score", ascending=False, kind="stable").head(3)
     by_ticker = signals.set_index("ticker")
 
     with st.container(border=True):
@@ -1840,7 +1838,7 @@ def _render_daily_summary(signals, ml_info, flags, watchlist, drops):
                 t = r["ticker"]
                 why = (drops or {}).get("reasons", {}).get(t)
                 lines.append(f"{i}. **{t.replace('.NS', '')}** ₹{r['close']:,.2f} → ₹{r['close'] * GTT_TARGET_MULT:,.2f} "
-                             f"· Score {r['score']:.0f} · Combined {ml_info[t]['label']}"
+                             f"· Score {r['score']:.0f}"
                              + (f"  \n   _📰 {why}_" if why else ""))
             st.markdown("**Top dips today:**  \n" + ("\n".join(lines) if lines else "—"))
         with c2:
@@ -1857,7 +1855,7 @@ def _render_daily_summary(signals, ml_info, flags, watchlist, drops):
                 for t in watchlist:
                     if t in by_ticker.index:
                         pins.append(f"⭐ **{t.replace('.NS', '')}** on today's list · Score "
-                                    f"{by_ticker.loc[t, 'score']:.0f} · Combined {ml_info[t]['label']}")
+                                    f"{by_ticker.loc[t, 'score']:.0f}")
                     else:
                         pins.append(f"⭐ {t.replace('.NS', '')}: not on today's list")
                 st.markdown("**Your pinned stocks:**  \n" + "  \n".join(pins))
@@ -1945,23 +1943,6 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
         # interaction dispatch; pinning is occasional, so a full rerun
         # is a fine tradeoff.
         st.rerun()
-
-    # ML 70/30 values for this stock (read-only; never changes the live score).
-    if ml["status"] == "computing":
-        st.caption("ML 70/30: ⏳ still being worked out after the scan — fills in by itself.")
-    elif ml_info["combined"] is not None:
-        st.caption(
-            f"ML 70/30 — Combined score **{ml_info['combined']:.1f}** · "
-            f"ML rank **{ml_info['ml_rank']:.0f}/100** · "
-            + (f"✅ In Combined Top {config.SHORTLIST_MAX_SIZE} (#{ml_info['rank']})" if ml_info["in_top"]
-               else f"Outside Combined Top {config.SHORTLIST_MAX_SIZE} (#{ml_info['rank']})")
-        )
-    elif ml_info["label"] == f"#>{config.SHORTLIST_MAX_SIZE}":
-        st.caption(f"ML 70/30: Outside Combined Top {config.SHORTLIST_MAX_SIZE}.")
-    elif ml_info["label"] == "— no dip":
-        st.caption("ML 70/30: not ranked — the stock isn't at least 5% below its 90-day high.")
-    else:
-        st.caption("ML 70/30: not available for this scan.")
 
     if drop_reason:
         st.info(f"📰 **Why it dropped (AI, from recent news):** {drop_reason}")
@@ -2149,12 +2130,9 @@ with tab_shortlist:
             )
     
             # --- New display-only columns (no effect on scores) ---------------
-            # Combined #: the stock's position in the 70% live + 30% ML-2
-            # combined ranking (see _ml_info_for) - ⏳ while that's computing.
             # +8.5% Target: the GTT sell price for this stock's close.
             _ml_info = {t: _ml_info_for(t, ml) for t in signals_df["ticker"]}
             _score_by_ticker = dict(zip(signals_df["ticker"], signals_df["score"]))
-            display_df.insert(0, "Combined #", display_df["Ticker"].map(lambda t: _ml_info[t]["label"]))
             display_df.insert(display_df.columns.get_loc("Price") + 1, "+8.5% Target",
                               (display_df["Price"] * GTT_TARGET_MULT).round(2))
             # Heads-up: results due, NSE surveillance / price limits (info only).
@@ -2163,20 +2141,15 @@ with tab_shortlist:
                               display_df["Ticker"].map(lambda t: " ".join(tag for tag, _ in _flags.get(t, []))))
             _prefetch_company_basics(str(scan_date), tuple(signals_df["ticker"]))
 
-            # Row order: pinned stocks first, then by combined position
-            # (best first); stocks with no combined position (not in a dip,
-            # Gold/Silver, or ML still computing) follow in live-score order.
-            # Display order only - which stocks are on the shortlist is still
-            # decided by the live score alone. No visible "Pinned" column -
-            # pin status shows via the ⭐/☆ button in the stock panel.
+            # Row order: pinned stocks first, then by Score (highest first) -
+            # the same order that decides the shortlist. No visible "Pinned"
+            # column - pin status shows via the ⭐/☆ button in the stock panel.
             watchlist = db_handler.get_watchlist(user_email)
             display_df["_pinned"] = display_df["Ticker"].isin(watchlist)
-            display_df["_combined"] = display_df["Ticker"].map(
-                lambda t: _ml_info[t]["rank"] if _ml_info[t]["rank"] is not None else float("inf"))
             display_df["_live"] = display_df["Ticker"].map(_score_by_ticker)
             display_df = display_df.sort_values(
-                by=["_pinned", "_combined", "_live"], ascending=[False, True, False], kind="stable"
-            ).drop(columns=["_pinned", "_combined", "_live"]).reset_index(drop=True)
+                by=["_pinned", "_live"], ascending=[False, False], kind="stable"
+            ).drop(columns=["_pinned", "_live"]).reset_index(drop=True)
 
             # "Why it dropped" lines (AI, background) and the at-a-glance box.
             _drops = _drop_reasons_for(str(scan_date), signals_df)
@@ -2187,7 +2160,7 @@ with tab_shortlist:
             # remaining columns are still available via the checkbox below, and
             # always shown in the per-row detail panel when a row is clicked.
             compact_columns = [
-                "Combined #", "Ticker", "Heads-up", "Sector", "Score", "Price", "+8.5% Target", "RSI",
+                "Ticker", "Heads-up", "Sector", "Score", "Price", "+8.5% Target", "RSI",
                 "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %",
             ]
             _filter_col1, _filter_col2 = st.columns([2, 1])
@@ -2243,8 +2216,7 @@ with tab_shortlist:
                         with st.container(border=True):
                             _card_pin = "⭐ " if _t in watchlist else ""
                             st.markdown(
-                                f"{_card_pin}**{_t.replace('.NS', '')}** · Score **{_score_by_ticker[_t]:.0f}**/100"
-                                f" · Combined **{_ml_info[_t]['label']}**  \n"
+                                f"{_card_pin}**{_t.replace('.NS', '')}** · Score **{_score_by_ticker[_t]:.0f}**/100  \n"
                                 f"Close ₹{crow['Price']:,.2f} → Target ₹{crow['+8.5% Target']:,.2f}"
                                 + (f"  \n⚠️ {crow['Heads-up']}" if crow["Heads-up"] else "")
                             )
@@ -2285,7 +2257,7 @@ with tab_shortlist:
                 # wrong stock.
                 sel_ticker = table_df.iloc[selected_rows[0]]["Ticker"]
                 # The table remembers the selected ROW POSITION. When the rows
-                # re-sort under it (ML results arriving reorder by Combined #)
+                # re-sort under it (e.g. a pin moving a stock to the top)
                 # the same position would point at another stock - so if the
                 # user hasn't clicked anything new, stay on the stock they had.
                 _prev_sel = st.session_state.get("_shortlist_sel")
@@ -2320,7 +2292,7 @@ with tab_shortlist:
 
             # --- Secondary sections: below the table + selected stock ----------
             st.divider()
-            with st.expander("🧪 Tracked picks: combined score and new dip rankings (being tested, not proven)",
+            with st.expander("🧪 Test lists (tracked in the background; they don't change your Score or Shortlist)",
                              expanded=False):
                 _render_combined_picks(scan_date, signals_df, ml)
 
@@ -2342,7 +2314,6 @@ with tab_shortlist:
                             "Score": f"{r['score']:.1f}/100",
                             "Price": f"₹{r['close']:.2f}",
                             "+8.5% Target": f"₹{r['close'] * GTT_TARGET_MULT:.2f}",
-                            "Combined #": _ml_info[ticker]["label"],
                             "RSI": f"{r['rsi']:.1f}",
                             "MACD-Signal Diff": f"{r['macd_hist']:.2f} ({r['macd_hist_direction']})",
                             "Nearest Fib": f"{r['nearest_fib_level']} ({r['fib_distance_pct'] * 100:.2f}% away)",
@@ -2375,14 +2346,8 @@ with tab_shortlist:
             with st.expander("ℹ️ Reading the table", expanded=False):
                 st.markdown(
                     f"**+8.5% Target** — today's price × 1.085, the price to set a GTT sell order at.\n\n"
-                    f"**Combined #** (first column, and the order of the rows) — where the stock ranks on the "
-                    f"combined score (70% live score + 30% ML-2 rank). ✅ #3 = inside the combined top "
-                    f"{config.SHORTLIST_MAX_SIZE}; #23 = outside it; "
-                    "'— no dip' = not at least 5% below its 90-day high, so ML-2 doesn't rank it; "
-                    "⏳ = still being worked out after the scan (fills in by itself). Pinned stocks stay at "
-                    "the top; stocks with no combined position come last, by live score. This only changes "
-                    "the order — which stocks are on the shortlist is still decided by the live score.\n\n"
-                    "**Score** — today's live score out of 100.\n\n"
+                    "**Score** — today's score out of 100. Rows are ranked by it (highest first; pinned "
+                    "stocks stay at the top), and it alone decides the shortlist.\n\n"
                     f"**Heads-up** — things to check before buying (information only, scores unchanged): "
                     f"📅 4d = quarterly results in 4 days (📅 out = just announced); 🛑 NSE = under NSE "
                     f"surveillance; 🔒 band = tight daily price limit (5% or less); 🔒 limit = hit its "

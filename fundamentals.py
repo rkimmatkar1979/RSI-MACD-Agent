@@ -102,8 +102,10 @@ def _parse_top_ratios(soup) -> dict:
 
 def _parse_about(soup) -> str | None:
     box = soup.select_one(".company-profile .about") or soup.select_one("div.about")
+    import re
     text = box.get_text(" ", strip=True) if box else ""
-    return text or None
+    text = re.sub(r"\s*\[\d+\]", "", text)          # screener.in's source markers, e.g. "[1]"
+    return text.strip() or None
 
 
 def _latest_debt_to_equity(section) -> tuple[float | None, bool]:

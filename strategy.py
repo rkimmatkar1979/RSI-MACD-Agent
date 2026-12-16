@@ -401,6 +401,25 @@ def compute_market_regime(index_return, pct_sectors_positive):
     return "Mixed", "🟡"
 
 
+def scan_list_after_price_rule(closes):
+    """
+    Owner's price rule (config.SCAN_MIN_PRICE): which analysed tickers stay in today's scan
+    list. closes: {ticker: last close} for everything analysed (the 250 + Gold/Silver +
+    the Smallcap 50 reserve). Nifty 100 / Midcap 150 stocks under the line are removed and
+    the same number of reserve stocks at or over the line (config.SMALLCAP_FILL_ORDER order)
+    are added. Gold/Silver always stay. Returns a set of tickers.
+    """
+    core = [t for t in config.NIFTY_100_TICKERS + config.NIFTY_MIDCAP_150_TICKERS if t in closes]
+    keep = {t for t in closes if t in config.GOLD_SILVER_TICKERS}
+    if not config.SCAN_MIN_PRICE:
+        return keep | set(core)
+    ok = lambda t: closes.get(t) is not None and closes[t] == closes[t] and closes[t] >= config.SCAN_MIN_PRICE
+    kept = [t for t in core if ok(t)]
+    removed = len(core) - len(kept)
+    fill = [t for t in config.SMALLCAP_FILL_ORDER if t in closes and t not in core and ok(t)][:removed]
+    return keep | set(kept) | set(fill)
+
+
 def generate_shortlist(tickers=None, progress_callback=None):
     """
     Scans `tickers` (defaults to config.SCAN_UNIVERSE, i.e. the Nifty 100
@@ -432,6 +451,11 @@ def generate_shortlist(tickers=None, progress_callback=None):
     """
     if tickers is None:
         tickers = config.SCAN_UNIVERSE
+    # A full scan also analyses the Smallcap 50 reserve so the price rule can swap
+    # stocks in (see scan_list_after_price_rule / config.SCAN_MIN_PRICE).
+    full_scan = list(tickers) == list(config.SCAN_UNIVERSE)
+    if full_scan:
+        tickers = list(config.SCAN_CANDIDATES)
 
     results = []
     total = len(tickers)
@@ -455,6 +479,10 @@ def generate_shortlist(tickers=None, progress_callback=None):
 
             if progress_callback:
                 progress_callback(completed, total, ticker)
+
+    if full_scan and results:
+        keep = scan_list_after_price_rule({a["ticker"]: a.get("close") for a in results})
+        results = [a for a in results if a["ticker"] in keep]
 
     if not results:
         return pd.DataFrame(columns=SHORTLIST_COLUMNS), pd.DataFrame(columns=SECTOR_TREND_COLUMNS)

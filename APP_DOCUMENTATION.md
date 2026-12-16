@@ -81,8 +81,9 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 
 | Group | How many | Notes |
 |---|---|---|
-| Nifty 100 | 100 | The 100 largest NSE companies |
-| Nifty Midcap 150 | 150 | The next 150 by size |
+| Nifty 100 | 100 | The 100 largest NSE companies – minus any priced under ₹100 |
+| Nifty Midcap 150 | 150 | The next 150 by size – minus any priced under ₹100 |
+| Nifty Smallcap 50 (fill-ins) | as many as were removed | Replace the under-₹100 stocks, largest company first |
 | Gold ETF – `TATAGOLD.NS` | 1 | Always shown on the shortlist |
 | Silver ETF – `TATSILV.NS` | 1 | Always shown on the shortlist |
 | **Total** | **252** | |
@@ -90,6 +91,7 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 - The stock lists match NSE's official files as of **8 December 2026**, and have to be updated by hand when NSE changes an index.
 - Every stock is mapped to a sector (Banking, IT, Pharma and so on) in `SECTOR_MAP` in `config.py`.
 - The owner decided to stay at 250 stocks for now.
+- **Under-₹100 rule** (`SCAN_MIN_PRICE = 100`, owner's rule since 16 December 2026): at every full scan, Nifty 100 / Midcap 150 stocks whose last close is under ₹100 are taken out of the scan list, and the same number of Nifty Smallcap 50 stocks take their place: the first ones in `SMALLCAP_FILL_ORDER` (largest market cap first, as of 16 Dec 2026) that are themselves ₹100 or more. The list stays at 250 stocks + Gold/Silver. Gold and Silver ETFs are never removed. It's checked on each scan's prices, so a stock that crosses back over ₹100 returns by itself. A full scan therefore downloads 298 tickers (`SCAN_CANDIDATES`: the 252 + the 46 Smallcap 50 reserve) and keeps 252. The removed stocks also leave the sector averages. On 16 Dec 2026, 13 stocks were under ₹100 (IDEA, YESBANK, IOB, SUZLON, NMDC, NHPC, IRFC, BAJAJHFL, VMM, NTPCGREEN, IDFCFIRSTB, GMRAIRPORT, MAHABANK).
 
 ---
 
@@ -195,12 +197,12 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 
 ## 6. How the top 15 shortlist is made
 
-1. Score all 250 stocks.
+1. Score all 250 stocks (stocks under ₹100 are already out of the list and replaced by Smallcap 50 stocks, see section 3).
 2. Remove any stock scoring **below 20** (`SHORTLIST_MIN_SCORE`).
 3. Sort from highest to lowest score.
 4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`), with **at most 3 from any one sector** (`SHORTLIST_MAX_PER_SECTOR = 3`, since 14 December 2026): a 4th stock from a full sector is skipped and the next best stock from another sector takes its place. Scores are unchanged. On the 10-year test (2018 – Sep 2026) the cap added about ₹1,072 per 100 trades of ₹10,000 (z 1.94, better in 4 of 5 periods) and softened the worst week from −32.6% to −27.3%; before it, 55% of weeks had more than 3 picks from one sector. The shadow-tracked "live" list uses the same cap.
 5. **Skip recent listings** (`SHORTLIST_SKIP_LISTED_UNDER_DAYS = 730`, since 14 December 2026): stocks first traded under 2 years ago (new listings and demergers, from `listing_dates.json` via `listing.py`) are left out and the next best stock takes their place. Their dips did worse, also in the unused 2016–17 years; with the sector cap, skipping them added about ₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods). The shadow-tracked "live" list uses the same rule.
-6. **Always add Gold and Silver**, whatever their score.
+6. **Always add Gold and Silver**, whatever their score or price.
 7. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
 
 In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
@@ -223,32 +225,33 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 
 1. **Health bar:** `Last scan: <time> | Loaded: <X>/<total> stocks | ML-2: ✅ Ready / ⏳ Computing`. It turns into a yellow warning if more than 5 stocks didn't load or ML-2 failed.
    - **🔥 Weak-market banner** (only in weak weeks): when fewer than 40% of the scanned stocks are above their 200-day average, a green banner says it is a good week to buy more dips, with the 10-year numbers (section 10D). It is worked out by the background job after each full scan (`market_state` table) and disappears in normal weeks. Information only: the list is ranked the same.
-   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by Combined #, then score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
+   - **☀️ Today at a glance** box, for a quick morning check with no scrolling: the market mood with the strongest and weakest sector, the **top 3 dips** (by score) with price → +8.5% target and their 📰 line, **Needs attention** (the heads-up flags and sector crowding, up to 6) and your ⭐ pinned stocks. Information only: it repeats numbers shown elsewhere.
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
-   - **Combined #**, the first column: the stock's position on the combined score (70% live + 30% ML-2 rank). `✅ #3` means inside the combined top 15, `#23` outside it, `— no dip` not ranked by ML-2 (less than 5% below its 90-day high), `⏳` still computing.
    - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
-   - **Score** (today's live score), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
-   - **Row order:** pinned ⭐ stocks first, then by Combined #. Stocks with no combined position come last, by live score. **This only changes the order. Which 15 stocks are on the shortlist is still decided by the live score alone.**
+   - **Score** (today's score out of 100; the only ranking on the page), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
+   - **Row order:** pinned ⭐ stocks first, then by **Score**, highest first. The Score alone decides the order and which 15 stocks are on the shortlist (owner's choice, 16 Dec 2026: one number, no second ranking on the page).
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
-   - Header `<Ticker> (<Sector>) — Live Score <X>/100`, the ☆ Pin button, and the stock's combined score, ML rank and whether it's in the combined top 15.
+   - Header `<Ticker> (<Sector>) — Live Score <X>/100`, and the ☆ Pin button.
    - A blue **"📰 Why it dropped (AI, from recent news)"** line: one sentence on whether the fall looks like company news, the whole sector falling, or no clear reason (broad market). Written by the LLM once per scan for all shortlisted stocks on a background thread, from each stock's recent headlines plus its distance from the 90-day and 52-week highs and its sector's 10-day move. Hidden when no LLM key is set or the call fails. **Information only: it never changes a score or the shortlist.**
    - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
    - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
    - Nearest Fib, 52W High, Vol vs 20D Avg, Buy % / Sell %, Sector Trend (10D), then the plain-word reasons.
-5. **Company basics** for the selected stock: 8 key numbers (market cap, P/E, P/B, EPS, ROE, debt/equity, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
+5. **Company basics** for the selected stock: a short **About** description of what the company does (screener.in, else Yahoo), 8 key numbers (market cap, P/E, P/B, EPS, ROE, **debt / equity**, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
+   - **Debt / equity** is shown as a plain multiple (e.g. 0.45×): borrowings ÷ shareholders' equity from the latest balance sheet on screener.in, else Yahoo's figure ÷ 100 (Yahoo gives it ×100). For banks it counts borrowings only, not customer deposits, and says so under the number. ROE, P/E, market cap and dividend yield missing on Yahoo are filled from screener.in.
+   - screener.in stops answering when asked for many pages at once, so the app asks for at most two at a time, never stores a failed lookup (it used to show "not available" for a week after one failure), and if the site doesn't answer it skips it for 10 minutes and shows Yahoo's figures straight away.
 6. **Chart analysis**, full page width: a 3-month candle chart with volume, RSI, MACD and Fibonacci levels.
 7. **AI commentary:** an entry, stop-loss and target plan for each top-15 stock. It can be regenerated.
-8. **🧪 Tracked picks (being tested, not proven):** a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
-   - **Live 70% + ML 30%:** the combined score (see section 10B).
+8. **🧪 Test lists** (collapsed; tracked in the background, they don't change your Score or Shortlist): a switch between three alternative top 15s, each marked ✅ if also on the Shortlist. **Read-only.**
+   - **Live 70% + ML 30%:** 70% live score + 30% ML-2 rank (see section 10B).
    - **New: weighted** and **New: trees + surprise:** the two new dip rankings from the 10-year tests (see section 10D), with price and +8.5% target.
 9. **Compare stocks** side by side, the "📉 Dropped from the shortlist" line, and "ℹ️ Reading the table".
 10. Further down: the **score breakdown chart**, **Sector Intelligence** (sector outlook, heatmap, AI sector rotation view), the **Excel export** and the **score explanation box**.
 
-- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the Combined # values (and the 📰 "Why it dropped" lines) arrive, then stops. The selected stock stays selected even when the rows re-sort.
+- **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the 📰 "Why it dropped" lines and the test lists arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
-- **Card view:** one compact card per stock (ticker, score, Combined #, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
+- **Card view:** one compact card per stock (ticker, score, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
 
 ### 💰 Mutual Funds tab (everyone sees it)
 Completely separate from the stock screen: nothing here touches the score or the Shortlist. Direct plan, growth option only.
@@ -494,7 +497,7 @@ Percentile scoring (rule-based) over the whole backtest:
 | 3 | Percentile scoring | +2 winners per 100, only +₹677 | Being tracked live |
 | 4 | Logistic regression (ML-1) | More winners, lost money | Rejected |
 | 5 | Tree models and ranker (ML-2 / ML-3) | ML-2 best overall; ranker lost money | ML-2 being tracked live |
-| 6 | Rule + ML blend | Live + ML-2 at 70/30 and 50/50 made the most | **Being tracked live** and shown in "Combined picks" |
+| 6 | Rule + ML blend | Live + ML-2 at 70/30 and 50/50 made the most | **Being tracked live** in the "🧪 Test lists" section |
 
 ---
 
@@ -591,8 +594,15 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
 - **Global sell-offs** (S&P 500 down 2%+ in its last session or 4%+ over 5): dips in those weeks that were *not* already weak weeks did badly (trees + surprise −₹13,172 per 100 trades, 12 weeks); doubling up in them lost money. Rejected.
 - **Recently listed stocks** (first traded under 2 years before the dip): their dips did worse, also in the unused 2016–17 years (₹17,062 vs ₹32,944 per 100 trades). Live Shortlist picks in them: −₹18,012 vs +₹12,378 (2018 – Sep 2026). Skipping them from the Shortlist (with the sector cap): +₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods, 2018 −₹886; 2016–17 +₹807). Short of the strict bar; the tree ranking already avoids them (skipping there: −₹236). *Added to the Shortlist at the owner's request (section 6).*
 - **Entry and exit tests** (₹10,000 budget per pick, unspent money = ₹0): *buying in two halves* (second half 5% lower within 20 days) −₹3,689 per 100 picks on the Shortlist, −₹4,969 on trees + surprise; *a buy order 1% / 2% below the open* filled only 58% / 26% of the time and lost −₹5,053 / −₹9,790 (Shortlist). *Averaging 10 tree models* changed 2–3 picks a week and −₹508. **Holding likely runners to +15%** (a separate model, skill 0.59, flags the top third of picks; their target becomes +15%): trees + surprise **+₹4,310 per 100 picks, z 2.94**, better in 2019–26 but flat in 2018 (−₹1 per pick), so it misses the every-period rule by a hair; on the Shortlist +₹1,258 (z 0.72). Holding longer also ties money up longer. Not adopted; worth revisiting if trees + surprise is ever switched on.
+- **Ideas from published research** (15 Dec 2026), same trees + surprise inputs, retrained each year: *XGBoost in rank mode* (learns which stock beats which on the same date, as in learning-to-rank papers) −₹1,674 per 100 picks vs the normal trees model (z −0.86); the *top-15-focused* rank mode −₹7,255. *Training on "hits +8% within 63 days: yes/no"* picked more winners (72.5 vs 68.5 per 100) but **made less money** (−₹3,296, z −1.33): it favours safe, small-bounce dips and misses the big rebounds. None passes; the existing money-target trees model stays best.
+- **Luck check across everything tested** (deflated-Sharpe idea): with about 45 ideas tried, the best of 45 useless ideas would typically reach z ≈ 2.2, and a strict 5% bar is z ≈ 3.05. Chance each rule is real: weak-market banner **~91%**, trees + surprise ranking ~85%, skip recent listings ~62%, max 3 per sector ~38%. The sector cap is best seen as a safety rule (smaller worst week), not a profit rule.
+- **PRD v2, Phase 1** (15 Dec 2026, rules from the owner's PRD, locked before running): *overnight-gap vs daytime-fall split + 3-day IBS* −₹1,404 on trees + surprise; *beta- and sector-adjusted 10-day dip* +₹78; both together +₹222 (z 0.29). *Sizing by calmness* (₹5k–15k, money ∝ 1 / 20-day volatility) −₹105 on trees + surprise, +₹773 on the Shortlist (z 1.53); it trims money lost in deep losers by ~₹1,000–1,800 per 100 trades but doesn't add profit. **Exit rules** were the largest effect of any test: a *trailing exit* (arm on a close ≥ +8%, sell on a close 3% below the peak, never below +5.5%) +₹8,116 per 100 trades on trees + surprise (z 2.78) and +₹6,236 on the Shortlist; a *4 × ATR target* (6–15%) +₹8,929 (z 3.17) / +₹5,169. Profit per ₹10k per 30 days held also rose (183–189 vs 161). **But both lose badly in falling years:** Shortlist 2018 −₹11,504 (trailing, z −3.37) and −₹9,993 (ATR), with more deep losers every period (e.g. 10.0 vs 8.7 per 100), while the unused 2016–17 years gained +₹10,870 / +₹8,059. In a falling market an intraday +8% touch should be taken. Fails the PRD bar (2018 period, deep losers); not adopted. *Follow-up, rule locked before running:* use the trailing exit only when more than 50% of stocks are above their 200-day average (+8% exit otherwise). This **halved the gain** (Shortlist +₹3,090, z 1.39; trees + surprise +₹3,695, z 1.46), did not fix 2018 and turned 2025–26 negative: 2018's damage came from trades bought while the market still looked healthy, and the weak-market weeks were where letting winners run paid most. Not adopted; no further tuning (it would be fitting the past).
+- **PRD v2, Phase 2** (15 Dec 2026, owner-approved downloads: NSE daily delivery files for every trading day Nov 2015 – Sep 2026, NSE F&O files on the 517 test dates, and ~12 years of yearly results from screener.in for 350 of the 411 stocks ever in the 250; rules locked before the data arrived). Added one group at a time to trees + surprise: *delivery % vs own 20-day average + delivered volume on up vs down days* −₹676 (z −1.02); *quality score 0–3* (ROE > 12%, borrowings < 1× equity, cash from operations > 0 with profit growth; each year's figures used only 75 days after the year ends) −₹555; *futures open interest change + short build-up flag* +₹271; all three together +₹394 (z 0.46). As simple Shortlist filters: *skip quality 0–1* +₹811 (z 0.81; deep losers 9.1 → 8.5 per 100), *skip short build-up* +₹41. None passes. On their own the inputs do sort stocks a little – quality 0 dips made ₹8,238 per 100 trades with 12.9 deep losers vs ~₹12,000 and 9.4–10.3 for the rest; deliveries well above a stock's own average came before better bounces (₹13,110 vs ₹9,343 in the bottom fifth); heavy delivery on up days relative to down days came before *worse* ones (₹8,782) – but the trees model already captures what they add. Shareholding changes (DII / promoter) could not be tested: screener.in only shows 12 quarters. *Correction:* the first 1.2 run had Nifty prices only from Dec 2021 (beta missing for 55% of rows); re-run with full history: −₹345 (z −0.39), still nothing.
+- **Why they failed, and fixed versions** (16 Dec 2026). *Inputs:* within each date, none of the new inputs is linked to how a dip turns out by more than ±0.03 (z under 1.3; the trees model itself scores 0.032), so there is little for a model to learn from them. Quality even links slightly the wrong way (strong companies bounce less). *Exits:* the trailing exit's whole problem is one kind of trade. Trades that later **close** above +8% gained +₹15,610 per 100 trades (+10.2% instead of +7.6% each), but the 7% of trades that **touch +8% during the day and never close above it** lost −₹9,073 (−6.2% instead of +7.6%): today's +8% sell order would have caught them. Fixed designs, rules locked before running: **C1 – sell half at +8% (as today) and let the other half trail 3% below its best close, never below entry +2%**: Shortlist **+₹2,730 per 100 trades (z 2.93)**, better in 5 of 6 periods including the unused 2016–17 years (+₹2,392), no extra deep losers (9.1 vs 9.1), more profit per ₹10k per 30 days (130 vs 116); on trees + surprise +₹2,180 (z 2.34). 2018 is still slightly negative (−₹2,600 instead of −₹11,000). *C2 – trail the whole position only if Nifty is above its 50-day average when +8% is touched*: +₹3,659 (z 2.38) but 2018 and 2025–26 negative. *C3 – C1 only in that case*: +₹1,982. *C4 – avoid list* (quality 0, low delivery vs own average, heavy up-day delivery, short build-up; 41% of dips): unused 2016–17 +₹2,699 (z 2.42, deep losers 5.4 → 4.8) but only +₹171 in 2018–26. None clears the strict bar, and changing the exit is outside the owner's fixed rule (sell at about +8–10%, hold 2–3 months), so none is used or tracked.
 
 ## 10E. Scorecard: what worked and what didn't (December 2026)
+
+> **Fixed principles (owner's rule):** buy dips, sell at about **+8–10%**, hold up to **2–3 months**, daily candles. These are never changed. Improvements are only about **which dips to buy and when** (prediction accuracy within this rule). Other exit rules (trailing exits, ATR targets, selling half) were tested in December 2026 and are listed below only as a record – they are **not options** for the app.
 
 All tests used the real index members on each date, results on the Nifty 100 + Midcap 150 only, years the models never saw, and a pass bar fixed in advance: at least +₹2,000 per 100 trades of ₹10,000 (or a clear gain for sizing rules), better in every period, and a luck check (z) of 2.9 or more. Details of each test are in section 10D.
 
@@ -602,6 +612,7 @@ All tests used the real index members on each date, results on the Nifty 100 + M
 |---|---|---|
 | **Buy more in weak-market weeks** (under 40% of stocks above their 200-day average) | Those weeks made ~₹45,000 vs ~₹12,000; 2× money in them added ₹5.9 lakh over 2018 – Sep 2026, better in every period (z 3.56). Needs up to ~70% more money free at once | 🔥 Shortlist banner |
 | **Max 3 picks per sector** (owner's choice) | +₹1,072 (z 1.94, 4 of 5 periods); worst week −32.6% → −27.3% | Shortlist |
+| **Stocks under ₹100 out of the scan list, Smallcap 50 fill-ins** (owner's rule, 16 Dec 2026) | Skipping under-₹100 stocks: +₹757 on a top-10 list (z 0.86); fewer deep losers (8.4 → 8.0). Cheap stocks reached +8% more often but fell 15%+ more often (12.0 vs 8.5 per 100). The Smallcap fill-ins weren't in the backtest | Scan list |
 | **Skip stocks listed under 2 years ago** (owner's choice) | +₹1,296 (z 2.53, 4 of 5 periods); also better in unused 2016–17 | Shortlist |
 | **AI model fallback** | If Groq retires a model, retry with `openai/gpt-oss-120b` | AI write-ups |
 
@@ -639,12 +650,30 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | Global (S&P 500) sell-offs | Bad unless India also sells off |
 | Buying in two halves; buy orders below the open | Both lost money: the dips that fall further keep falling, and good dips don't come back down |
 | Averaging 10 tree models | No gain |
-| Hold likely runners to +15% | Trees + surprise +₹4,310 (z 2.94) but flat in 2018 – closest miss; not used |
+| Hold likely runners to +15% | Trees + surprise +₹4,310 (z 2.94) – record only; exit rule is fixed by the owner |
+| XGBoost "rank mode" (learning to rank) | −₹1,674 / −₹7,255 vs the normal trees model |
+| Train on "hits +8%: yes/no" | More winners (72.5 vs 68.5 per 100) but −₹3,296: misses the big rebounds |
+| PRD 1.1 overnight/daytime split + 3-day IBS; 1.2 beta-adjusted dip | −₹1,404 / +₹78 |
+| PRD 1.3 sizing by calmness | ±₹0 on trees; +₹773 on Shortlist (z 1.53); slightly smaller deep losses |
+| PRD 1.4 trailing exit / 4 × ATR target | **+₹6,000–9,000** in rising years, but 2018 −₹10,000–11,500 and more deep losers – record only; exit rule is fixed by the owner |
+| Trailing exit only in healthy markets (> 50% above 200-day avg) | Gain halved (+₹3,090, z 1.39); 2018 still negative |
+| PRD 2.1 NSE delivery %; 2.3 F&O open interest; 2.2 quality score | −₹676 / +₹271 / −₹555 on trees + surprise; all together +₹394 |
+| Skip quality 0–1 on the Shortlist | +₹811 (z 0.81), slightly fewer deep losers – too small |
+| Sell half at +8%, trail the other half (C1) | +₹2,730 (z 2.93) – record only; exit rule is fixed by the owner |
+| Trail only when Nifty > 50-day avg at sell time (C2) | +₹3,659 (z 2.38); 2018 and 2025–26 negative |
+| Avoid list (quality 0, weak delivery, short build-up) | +₹2,699 in unused 2016–17 but +₹171 in 2018–26 – not consistent |
+| Buy only once the dip turns up (close above yesterday's high, same day or wait up to 5 days) | −₹3,700 to −₹9,400; waiting halves profit per trade (₹13,218 vs ₹27,381 for the same stocks bought next morning) – the bounce is mostly over by the time it shows. Buy next morning as now |
+| Stock's own bounce record (share of its past dips that reached +8%) | Shortlist +₹8, trees +₹151 to +₹246 (z under 0.3). Stocks that bounced often do reach +8% more (69 vs 62 per 100) but also have more deep losers (11.0 vs 9.3) – they are simply jumpier stocks, so the money evens out |
+| Bounce record compared only among equally jumpy stocks | Winners up (64 → 68 per 100) with no extra deep losers, but money small and uneven: Shortlist +₹240 (2016–17 −₹2,156), trees +₹278 (z 0.35) |
+| Earnings skips on the Shortlist: dips right after a miss / companies beating 0–1 of last 4 results / weakest-earnings sectors / all three | +₹84 / −₹519 / +₹1,041 (z 1.52, fewer deep losers) / −₹152. Trees + surprise with beat streak and sector beat share added: +₹3. The facts themselves matter (dips right after a beat made ₹18,160 vs ₹10,608; 4-of-4 beaters ₹18,394 vs ₹5,764 for 0-of-4), but trees + surprise already uses them – that is where its edge comes from |
+| Top-10 Shortlist with P/E and debt points in the score (D/E < 0.5 +5, > 1.5 −5; P/E ≤ sector median +5, > 2× or loss-making −5), and/or skip stocks under ₹100 (actual price, splits undone) | vs top 10 today (₹15,026): P/E & debt points +₹1,338 (z 0.88; 2018 and 2025–26 worse), under-₹100 skip +₹757 (z 0.86), both +₹450. Fewer deep losers (8.4 → 7.8–8.0) but too small and uneven. Under-₹100 dips: more winners (72 vs 66 per 100) but more deep losers (12.0 vs 8.5) |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.
 2. **When you buy matters most:** market-wide panic weeks are the best dip-buying weeks.
 3. **Company facts help a little** (earnings surprise); news headlines and pledge filings don't.
+4. **More winners is not more money:** a model tuned to hit +8% more often picked more winners but earned less. The model is judged on rupees, not on hit rate.
+5. **How sure are we?** After ~45 ideas, the weak-market banner (~91%) and trees + surprise (~85%) are very likely real; skipping recent listings (~62%) and the sector cap (~38%) are closer to a coin toss and were kept as the owner's choice.
 
 ## 11. Settings reference
 
@@ -669,6 +698,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
 | `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
+| `SCAN_MIN_PRICE` | 100 | Nifty 100 / Midcap 150 stocks under this many rupees leave the scan list; the same number of `SMALLCAP_FILL_ORDER` stocks join (0 = off) |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
 | `GOLD_SILVER_TICKERS` | TATAGOLD.NS, TATSILV.NS | Always on the shortlist |
@@ -699,7 +729,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ta_engine.py` | Downloads prices and calculates indicators (`analyze_ticker`, `calculate_rsi`, `calculate_macd`, `calculate_fibonacci_levels`, `median_up_swing_pct` and others) |
 | `strategy.py` | `score_setup` (the score), `generate_shortlist` (top 15 + Gold/Silver), `compute_market_regime` (Risk-On/Off) |
 | `ai_analyst.py` | Builds the LLM prompt and gets the entry/stop-loss/target write-ups |
-| `fundamentals.py` | Company basics from yfinance and screener.in |
+| `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding |
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |

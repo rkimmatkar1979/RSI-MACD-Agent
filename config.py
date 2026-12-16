@@ -443,6 +443,29 @@ SCAN_UNIVERSE = (
     NIFTY_100_TICKERS + NIFTY_MIDCAP_150_TICKERS + GOLD_SILVER_TICKERS
 )
 
+# Price rule for the scan list (owner's rule, 16 Dec 2026). At every full scan, Nifty 100 /
+# Midcap 150 stocks whose last close is under SCAN_MIN_PRICE rupees are taken OUT of the scan
+# list, and the same number of Nifty Smallcap 50 stocks take their place: the first ones in
+# SMALLCAP_FILL_ORDER (largest company first) whose own close is SCAN_MIN_PRICE or more. The
+# scan list stays at 250 stocks + Gold/Silver; Gold/Silver ETFs are never removed. Checked on
+# every scan's prices, so a stock that crosses back over the line returns by itself.
+# (10-year test on a top-10 list: skipping under-Rs 100 stocks +Rs 757 per 100 trades, z 0.86.)
+# 0 turns the rule off.
+SCAN_MIN_PRICE = 100
+# Nifty Smallcap 50 members not already in the 250, largest market cap first (16 Dec 2026).
+SMALLCAP_FILL_ORDER = [
+    "RBLBANK.NS", "SONACOMS.NS", "NAVINFLUOR.NS", "WELCORP.NS", "GLAND.NS", "AEGISLOG.NS",
+    "POONAWALLA.NS", "SAILIFE.NS", "ANANDRATHI.NS", "WOCKPHARMA.NS", "ANGELONE.NS", "PPLPHARMA.NS",
+    "DELHIVERY.NS", "LALPATHLAB.NS", "KARURVYSYA.NS", "PNBHOUSING.NS", "NEULANDLAB.NS", "CDSL.NS",
+    "HSCL.NS", "TATATECH.NS", "CHOLAHLDNG.NS", "BANDHANBNK.NS", "REDINGTON.NS", "MANAPPURAM.NS",
+    "AMBER.NS", "IIFL.NS", "AFFLE.NS", "COHANCE.NS", "IGL.NS", "NBCC.NS",
+    "CUB.NS", "CASTROLIND.NS", "CAMS.NS", "KAYNES.NS", "KFINTECH.NS", "TATACHEM.NS",
+    "CESC.NS", "SYNGENE.NS", "NATCOPHARM.NS", "PGEL.NS", "CROMPTON.NS", "ARE&M.NS",
+    "FIVESTAR.NS", "INOXWIND.NS", "KEC.NS", "RPOWER.NS",
+]
+# Everything a full scan downloads: the 250 + Gold/Silver, plus the Smallcap 50 reserve.
+SCAN_CANDIDATES = SCAN_UNIVERSE + (SMALLCAP_FILL_ORDER if SCAN_MIN_PRICE else [])
+
 # Sector classification — drives the sector-trend scoring component.
 # During a scan, all tickers in a sector have their recent returns averaged
 # into that sector's "current trend" (see SCORE_SECTOR_TREND).

@@ -660,6 +660,9 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | Sell half at +8%, trail the other half (C1) | +₹2,730 (z 2.93) – record only; exit rule is fixed by the owner |
 | Trail only when Nifty > 50-day avg at sell time (C2) | +₹3,659 (z 2.38); 2018 and 2025–26 negative |
 | Avoid list (quality 0, weak delivery, short build-up) | +₹2,699 in unused 2016–17 but +₹171 in 2018–26 – not consistent |
+| Buy only once the dip turns up (close above yesterday's high, same day or wait up to 5 days) | −₹3,700 to −₹9,400; waiting halves profit per trade (₹13,218 vs ₹27,381 for the same stocks bought next morning) – the bounce is mostly over by the time it shows. Buy next morning as now |
+| Stock's own bounce record (share of its past dips that reached +8%) | Shortlist +₹8, trees +₹151 to +₹246 (z under 0.3). Stocks that bounced often do reach +8% more (69 vs 62 per 100) but also have more deep losers (11.0 vs 9.3) – they are simply jumpier stocks, so the money evens out |
+| Bounce record compared only among equally jumpy stocks | Winners up (64 → 68 per 100) with no extra deep losers, but money small and uneven: Shortlist +₹240 (2016–17 −₹2,156), trees +₹278 (z 0.35) |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.

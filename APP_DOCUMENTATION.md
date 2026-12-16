@@ -663,6 +663,7 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | Buy only once the dip turns up (close above yesterday's high, same day or wait up to 5 days) | −₹3,700 to −₹9,400; waiting halves profit per trade (₹13,218 vs ₹27,381 for the same stocks bought next morning) – the bounce is mostly over by the time it shows. Buy next morning as now |
 | Stock's own bounce record (share of its past dips that reached +8%) | Shortlist +₹8, trees +₹151 to +₹246 (z under 0.3). Stocks that bounced often do reach +8% more (69 vs 62 per 100) but also have more deep losers (11.0 vs 9.3) – they are simply jumpier stocks, so the money evens out |
 | Bounce record compared only among equally jumpy stocks | Winners up (64 → 68 per 100) with no extra deep losers, but money small and uneven: Shortlist +₹240 (2016–17 −₹2,156), trees +₹278 (z 0.35) |
+| Earnings skips on the Shortlist: dips right after a miss / companies beating 0–1 of last 4 results / weakest-earnings sectors / all three | +₹84 / −₹519 / +₹1,041 (z 1.52, fewer deep losers) / −₹152. Trees + surprise with beat streak and sector beat share added: +₹3. The facts themselves matter (dips right after a beat made ₹18,160 vs ₹10,608; 4-of-4 beaters ₹18,394 vs ₹5,764 for 0-of-4), but trees + surprise already uses them – that is where its edge comes from |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.

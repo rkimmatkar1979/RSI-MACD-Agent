@@ -3090,7 +3090,7 @@ if can_use_admin_tools:
 
         custom_selection = st.multiselect(
             "Select stocks to analyze",
-            options=sorted(config.SCAN_UNIVERSE),
+            options=sorted(config.SCAN_CANDIDATES),
             max_selections=config.AI_TOP_PICKS_COUNT,
             key="custom_analysis_tickers",
         )

@@ -107,9 +107,14 @@ def build_snapshot(tickers=None):
     Each stock's price history is kept in _FRAMES for the new dip rankings
     (one run at a time - see _run_lock).
     """
-    tickers = tickers or config.SCAN_UNIVERSE
+    full_scan = not tickers or list(tickers) == list(config.SCAN_UNIVERSE)
+    tickers = list(config.SCAN_CANDIDATES) if full_scan else tickers
     with ThreadPoolExecutor(max_workers=config.SCAN_MAX_WORKERS) as ex:
         results = [a for a in ex.map(_analyze, tickers) if a is not None]
+    if full_scan and results:   # same scan list as the Shortlist (owner's under-Rs 100 rule)
+        from strategy import scan_list_after_price_rule
+        keep = scan_list_after_price_rule({a["ticker"]: a.get("close") for a in results})
+        results = [a for a in results if a["ticker"] in keep]
     if not results:
         return pd.DataFrame()
     sec = {}
@@ -210,8 +215,9 @@ def pick_variants(d, return_ranked=False):
     n = config.SHORTLIST_MAX_SIZE
     d = _ml_rank(d)
     pool = d[d["ml_rank"].notna()]
-    # "live" mirrors the Shortlist, including its per-sector cap and the skip of
-    # recent listings (both from 14 Dec 2026).
+    # "live" mirrors the Shortlist, including its per-sector cap, the skip of
+    # recent listings (both from 14 Dec 2026). The under-Rs 100 price rule is applied to the
+    # scan list itself in build_snapshot (16 Dec 2026).
     lv = d.assign(shadow_score=d["live"]).sort_values("shadow_score", ascending=False, kind="stable")
     if config.SHORTLIST_SKIP_LISTED_UNDER_DAYS:
         import listing

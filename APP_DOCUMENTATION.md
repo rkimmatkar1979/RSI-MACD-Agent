@@ -81,8 +81,9 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 
 | Group | How many | Notes |
 |---|---|---|
-| Nifty 100 | 100 | The 100 largest NSE companies |
-| Nifty Midcap 150 | 150 | The next 150 by size |
+| Nifty 100 | 100 | The 100 largest NSE companies – minus any priced under ₹100 |
+| Nifty Midcap 150 | 150 | The next 150 by size – minus any priced under ₹100 |
+| Nifty Smallcap 50 (fill-ins) | as many as were removed | Replace the under-₹100 stocks, largest company first |
 | Gold ETF – `TATAGOLD.NS` | 1 | Always shown on the shortlist |
 | Silver ETF – `TATSILV.NS` | 1 | Always shown on the shortlist |
 | **Total** | **252** | |
@@ -90,6 +91,7 @@ SwingEdge is a **dip-buying entry screen** for Indian stocks (NSE).
 - The stock lists match NSE's official files as of **8 December 2026**, and have to be updated by hand when NSE changes an index.
 - Every stock is mapped to a sector (Banking, IT, Pharma and so on) in `SECTOR_MAP` in `config.py`.
 - The owner decided to stay at 250 stocks for now.
+- **Under-₹100 rule** (`SCAN_MIN_PRICE = 100`, owner's rule since 16 December 2026): at every full scan, Nifty 100 / Midcap 150 stocks whose last close is under ₹100 are taken out of the scan list, and the same number of Nifty Smallcap 50 stocks take their place: the first ones in `SMALLCAP_FILL_ORDER` (largest market cap first, as of 16 Dec 2026) that are themselves ₹100 or more. The list stays at 250 stocks + Gold/Silver. Gold and Silver ETFs are never removed. It's checked on each scan's prices, so a stock that crosses back over ₹100 returns by itself. A full scan therefore downloads 298 tickers (`SCAN_CANDIDATES`: the 252 + the 46 Smallcap 50 reserve) and keeps 252. The removed stocks also leave the sector averages. On 16 Dec 2026, 13 stocks were under ₹100 (IDEA, YESBANK, IOB, SUZLON, NMDC, NHPC, IRFC, BAJAJHFL, VMM, NTPCGREEN, IDFCFIRSTB, GMRAIRPORT, MAHABANK).
 
 ---
 
@@ -195,12 +197,12 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 
 ## 6. How the top 15 shortlist is made
 
-1. Score all 250 stocks.
+1. Score all 250 stocks (stocks under ₹100 are already out of the list and replaced by Smallcap 50 stocks, see section 3).
 2. Remove any stock scoring **below 20** (`SHORTLIST_MIN_SCORE`).
 3. Sort from highest to lowest score.
 4. Keep the **top 15** (`SHORTLIST_MAX_SIZE = 15`), with **at most 3 from any one sector** (`SHORTLIST_MAX_PER_SECTOR = 3`, since 14 December 2026): a 4th stock from a full sector is skipped and the next best stock from another sector takes its place. Scores are unchanged. On the 10-year test (2018 – Sep 2026) the cap added about ₹1,072 per 100 trades of ₹10,000 (z 1.94, better in 4 of 5 periods) and softened the worst week from −32.6% to −27.3%; before it, 55% of weeks had more than 3 picks from one sector. The shadow-tracked "live" list uses the same cap.
 5. **Skip recent listings** (`SHORTLIST_SKIP_LISTED_UNDER_DAYS = 730`, since 14 December 2026): stocks first traded under 2 years ago (new listings and demergers, from `listing_dates.json` via `listing.py`) are left out and the next best stock takes their place. Their dips did worse, also in the unused 2016–17 years; with the sector cap, skipping them added about ₹1,296 per 100 trades (z 2.53, better in 4 of 5 periods). The shadow-tracked "live" list uses the same rule.
-6. **Always add Gold and Silver**, whatever their score.
+6. **Always add Gold and Silver**, whatever their score or price.
 7. The AI writes a plan for each of the top 15 (`AI_TOP_PICKS_COUNT = 15`).
 
 In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
@@ -610,6 +612,7 @@ All tests used the real index members on each date, results on the Nifty 100 + M
 |---|---|---|
 | **Buy more in weak-market weeks** (under 40% of stocks above their 200-day average) | Those weeks made ~₹45,000 vs ~₹12,000; 2× money in them added ₹5.9 lakh over 2018 – Sep 2026, better in every period (z 3.56). Needs up to ~70% more money free at once | 🔥 Shortlist banner |
 | **Max 3 picks per sector** (owner's choice) | +₹1,072 (z 1.94, 4 of 5 periods); worst week −32.6% → −27.3% | Shortlist |
+| **Stocks under ₹100 out of the scan list, Smallcap 50 fill-ins** (owner's rule, 16 Dec 2026) | Skipping under-₹100 stocks: +₹757 on a top-10 list (z 0.86); fewer deep losers (8.4 → 8.0). Cheap stocks reached +8% more often but fell 15%+ more often (12.0 vs 8.5 per 100). The Smallcap fill-ins weren't in the backtest | Scan list |
 | **Skip stocks listed under 2 years ago** (owner's choice) | +₹1,296 (z 2.53, 4 of 5 periods); also better in unused 2016–17 | Shortlist |
 | **AI model fallback** | If Groq retires a model, retry with `openai/gpt-oss-120b` | AI write-ups |
 
@@ -695,6 +698,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
 | `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
+| `SCAN_MIN_PRICE` | 100 | Nifty 100 / Midcap 150 stocks under this many rupees leave the scan list; the same number of `SMALLCAP_FILL_ORDER` stocks join (0 = off) |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
 | `GOLD_SILVER_TICKERS` | TATAGOLD.NS, TATSILV.NS | Always on the shortlist |

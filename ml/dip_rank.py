@@ -168,13 +168,38 @@ def surprise_features(events, d):
     return out
 
 
+_RESULTS_CACHE = {}           # ticker -> (fetched_at, DataFrame); successes only
+RESULTS_CACHE_SECONDS = 6 * 3600
+
+
 def fetch_results_dates(tickers, workers=8):
     """
     {ticker: DataFrame(ts_ist, surprise, eps)} of quarterly results from Yahoo (about 3 years,
     including the next scheduled date). Missing/failed tickers are left out.
+
+    Kept for RESULTS_CACHE_SECONDS (17 Dec 2026, speed): fetching all 250 takes about a minute
+    (Yahoo limits it; more threads don't help), and the tracked lists and Score v2 both need
+    it after the same scan. Failed tickers are not kept, so they are asked again next time.
     """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = time.time()
+    out = {t: _RESULTS_CACHE[t][1] for t in tickers
+           if t in _RESULTS_CACHE and now - _RESULTS_CACHE[t][0] < RESULTS_CACHE_SECONDS}
+    todo = [t for t in tickers if t not in out]
+    for t, s in _fetch_results_dates(todo, workers).items():
+        _RESULTS_CACHE[t] = (now, s)
+        out[t] = s
+    return out
+
+
+def _fetch_results_dates(tickers, workers):
     import yfinance as yf
     from concurrent.futures import ThreadPoolExecutor
+
+    if not tickers:
+        return {}
 
     def one(t):
         try:

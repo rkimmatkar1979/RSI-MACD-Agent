@@ -111,9 +111,19 @@ The steps:
 2. **Calculate indicators** for every stock (`ta_engine.analyze_ticker`): RSI(14), MACD(12, 26, 9), Fibonacci levels over 90 days, swing sizes, 10-day return, volume and more.
 3. **Sector trend.** For each sector, the average 10-day return of all its stocks in the scan.
 4. **Score every stock out of 100** (`strategy.score_setup`). See section 5.
-5. **Build the shortlist.** The top 15 scores, plus Gold and Silver. See section 6.
-6. **AI commentary.** The LLM writes a short plan (entry, stop-loss, target) for each of the top 15. It uses the technical numbers, recent news headlines and company basics (promoter holding, revenue and profit trend).
+5. **Build the shortlist.** The top 15 scores, plus Gold and Silver. See section 6. Stocks with equal scores keep the scan list's order, so the same prices always give the same list. (Before 17 Dec 2026 a tie went to whichever stock's download finished first, so a tie at 15th place could flip between two scans.)
+6. **AI commentary.** The LLM writes a short plan (entry, stop-loss, target) for each of the top 15. It uses the technical numbers, recent news headlines and company basics (promoter holding, revenue and profit trend). The sector outlook is written at the same time, not after it.
 7. **Save** the results to the database. Only the last 5 scan dates are kept.
+
+### Speed (measured 17 December 2026)
+
+| Part | Time | Notes |
+|---|---|---|
+| Price downloads + indicators, ~300 stocks | 16–26 s | Yahoo's speed sets this, and it varies a lot between runs. One bulk download and chunked downloads were both tried: no faster, so not used |
+| AI write-ups + sector outlook | ~15 s | Run side by side (was 11.5 s + 4.9 s one after the other) |
+| Earnings dates for the 250 (tracked lists; Score v2 when on) | ~63 s first time, ~2 s again the same day | Kept for 6 hours (`ml/dip_rank.py`). More threads don't help: Yahoo limits it |
+| Page, first open after the app wakes up | ~5 s (was ~17 s) | Its slow look-ups (index, results dates, NSE price bands, the top stock's prices and company basics) now start together when the scan loads (`_warm_page_data` in `app.py`), and scikit-learn only loads when ML code needs it |
+| Page, later opens and clicks | ~1–3 s | Everything is cached |
 
 ---
 
@@ -207,6 +217,17 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 
 In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
 
+### Score v2 (built 17 December 2026, switched OFF)
+
+`SCORE_V2_ENABLED = False` in `config.py`; the code is in `score_v2.py`. When switched on, the Score becomes the **trees + surprise** model's place among today's dips, as 0–100 (100 = the model's best dip today). It is the same model as the "New: trees + surprise" test list (`ml/dip_rank.py`).
+- Only stocks at least 5% below their 90-day high get a Score v2 (the dips the model was trained on), so only they can make the Shortlist.
+- All Shortlist rules stay: under-₹100 swap, score ≥ 20, skip new listings, max 3 per sector, top 15, Gold/Silver always shown, sell at +8% within about 3 months.
+- The page still shows one Score, ranked by it. The stock panel adds a line like "Score v2: #4 of today's 175 dips · old Score 30/100". The plain reasons and the breakdown bars still show the old Score's RSI / MACD / Fib / swing / sector points, so the setup can still be read.
+- **Safety:** if the model, the earnings data (needed for at least half the stocks) or anything else fails, the scan uses the normal Score by itself.
+- **Why:** 10-year backtest 2018 – Sep 2026: ₹18,470 vs ₹13,631 per 100 trades of ₹10,000 for the current Shortlist, with more winners (69 vs 65 per 100). It lost in 2018, its first test year.
+- **Decision rule (set 17 Dec 2026):** once trees + surprise has 75+ finished live trades in the ML tab's verdict card (around March 2027), switch it on if it made more money than the current Score **and** had no more deep losers (>15% down). Otherwise keep the current Score. To switch: set `SCORE_V2_ENABLED = True` and push.
+- **First check (17 Dec 2026):** one real scan with it on ranked 175 dips with earnings data for 97% of stocks. 12 of its 15 picks matched the tracked trees + surprise list; the other 3 differ only because of the Shortlist rules. It shared just 1 stock with the normal Score's list that day.
+
 ---
 
 ## 7. The app's screens (tabs) and features
@@ -229,8 +250,9 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
+   - **Ticker** and **Score** come first and stay in place while the table scrolls sideways. Score is drawn as a 0–100 bar with the number, so stocks can be compared at a glance (17 Dec 2026: in the narrow split view, Score used to be the 4th column, off-screen to the right).
    - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
-   - **Score** (today's score out of 100; the only ranking on the page), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
+   - Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
    - **Row order:** pinned ⭐ stocks first, then by **Score**, highest first. The Score alone decides the order and which 15 stocks are on the shortlist (owner's choice, 16 Dec 2026: one number, no second ranking on the page).
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
    - Header `<Ticker> (<Sector>) — Live Score <X>/100`, and the ☆ Pin button.
@@ -670,6 +692,9 @@ Check the ML tab's verdict card after 2–3 months of live tracking before switc
 | PRD v2 (P1–P7, 16 Dec 2026), each on top of trees + surprise (₹17,743 in this retrain) | P1 target floor −20%: −₹1,299; P1 pseudo-Huber loss: −₹1,309 (more winners, 71 vs 69, but more deep losers, 10.0 vs 8.7 – capping the crashes in training hides them from the model). P2 only 9 inputs: −₹376 (fewer inputs didn't help). P3 + beat streak: +₹109. P4 + sector quality rank (ROE, cash flow ÷ profit, debt): −₹302. P6 correlation cap: +₹91 – changed only 0.5% of picks. P5 day-35 exit and P6 −20% stop are sell rules (exit fixed by the owner) – not tested. P7 insider buying / fund stake: no usable history (BSE filings start Oct 2021 without buy/sell detail; NSE insider page refused earlier) |
 | PRD v2 second plan (T1–T5, existing data only), each on top of trees + surprise (₹17,743) | T1 demeaned target, no clip: +₹502 (z 0.47, 2018 worse). T2 + downside volatility & jump asymmetry: +₹1,245 (z 1.23, deep losers 8.7 → 8.4). T3 + price-scaled surprise & beat × pullback: +₹278. T4 + ATR 5/20, drop speed, 20-day range position: −₹75. T5 + raw RSI, dip depth, downside vol next to their ranks: +₹1,393 (z 1.26, deep 8.3). None passes. On its own, downside volatility is a strong warning sign (calmest fifth ₹15,099 per 100 trades with 7.3 deep losers; jumpiest fifth ₹4,805 with 13.2), but the model already knows most of it from 20-day volatility |
 | T2 + T5 together (chosen after seeing T1–T5) | +₹1,031 (z 1.03): less than either alone; 2019–20 and 2025–26 worse; deep losers 8.7 → 8.5. Not adopted |
+| Five more ideas on trees + surprise (17 Dec 2026): falling-knife guard (skip names picked in the last 4 scans that fell further), recent years weighted more, settings tuned each year on the 2 years before, separate panic-week model | −₹1,402 / +₹1,166 (z 1.23) / +₹317 / +₹383; the knife guard on the Shortlist −₹321. None passes |
+| Model's ranking by tenths (trees + surprise, info) | Best tenth ₹18,279 per 100 trades, worst ₹1,946 (13.1 deep losers); the top half is fairly flat. The model is better at spotting bad dips than the very best. Top 5 ₹19,697, top 10 ₹17,661, top 15 ₹17,743 |
+| Score ranks, model vetoes: skip Shortlist picks in the model's bottom 30% (or 50%) | +₹894 (z 1.06) / +₹1,784 (z 1.45); 2018 worse. Not adopted |
 
 ### What the tests taught
 1. **The live score picks dips no better than random**; the new rankings mainly avoid the dips that keep sinking.
@@ -701,6 +726,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
 | `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
+| `SCORE_V2_ENABLED` | False | Score = trees + surprise model's 0–100 place among today's dips (see section 6) |
 | `SCAN_MIN_PRICE` | 100 | Nifty 100 / Midcap 150 stocks under this many rupees leave the scan list; the same number of `SMALLCAP_FILL_ORDER` stocks join (0 = off) |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
@@ -746,6 +772,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
 | `company_names.json` | Company name of each stock, used to search Google News for headlines |
+| `score_v2.py` | Score v2: turns the trees + surprise model into the 0–100 Score when `SCORE_V2_ENABLED` is on; falls back to the normal Score on any failure |
 | `listing.py`, `listing_dates.json` | First trading date of each stock, for the "skip recent listings" rule; a stock missing from the file is looked up once on Yahoo |
 | `market_state` table | Market breadth (share above the 200-day average) per scan date, saved by `ml/shadow_picks.py`; drives the weak-market banner |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |

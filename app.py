@@ -22,13 +22,13 @@ import config
 import db_handler
 import fundamentals
 from ai_analyst import get_ai_recommendations
-from ml.train import load_diagnostics
 from scheduler import is_market_open, run_pipeline, should_auto_scan
 from strategy import compute_market_regime, generate_shortlist
 from ta_engine import (
     calculate_buy_sell_pressure,
     calculate_volume_metrics,
     describe_macd_pattern,
+    fetch_data,
     get_chart_data,
     get_index_return,
     get_reference_session,
@@ -626,8 +626,84 @@ if latest is None:
     )
     st.stop()
 
+NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_results_dates(tickers):
+    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
+    from concurrent.futures import ThreadPoolExecutor
+    import yfinance as yf
+
+    def one(t):
+        try:
+            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
+            return t, (pd.Timestamp(min(dates)).date() if dates else None)
+        except Exception:
+            return t, None
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, tickers))
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_nse_bands():
+    """{SYMBOL: (band, remarks)} from NSE's public price-band list - cached 12h; {} if unreachable."""
+    import requests
+    try:
+        r = requests.get(NSE_BANDS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        r.raise_for_status()
+        df = pd.read_csv(io.StringIO(r.text))
+        df.columns = [c.strip() for c in df.columns]
+        df = df[df["Series"].astype(str).str.strip().isin(["EQ", "BE"])]
+        return {str(row["Symbol"]).strip(): (str(row["Band"]).strip(), str(row["Remarks"]).strip())
+                for _, row in df.iterrows()}
+    except Exception as e:
+        print(f"[app] NSE price-band list unavailable: {e}")
+        return {}
+
+
+
+@st.cache_resource(show_spinner=False, ttl=config.PRICE_DATA_CACHE_TTL)
+def _warm_page_data(scan_key, tickers, top_ticker):
+    """
+    Speed (17 Dec 2026): starts the page's slow look-ups - index prices, results dates, NSE
+    price bands, the top stock's prices and company basics - on background threads at the
+    same time, as soon as the scan is loaded. The page then asks for each one as before and
+    gets the result that is already there (or waits for the one in flight; Streamlit runs a
+    cached look-up once even when two callers ask together). Before this they ran one after
+    another, ~10 s on a cold start. Once per scan per server process; results are unchanged.
+    """
+    import threading
+    from streamlit.runtime.scriptrunner import add_script_run_ctx
+
+    jobs = [lambda: get_index_return(),
+            lambda: _load_results_dates(tickers),
+            _load_nse_bands]
+    if top_ticker:
+        jobs += [lambda: fetch_data(top_ticker)]
+        if top_ticker not in config.GOLD_SILVER_TICKERS:
+            jobs += [lambda: fundamentals.get_company_basics(top_ticker)]
+
+    def run(job):
+        try:
+            job()
+        except Exception as e:
+            print(f"[app] warm-up look-up failed (the page will try again itself): {e}")
+
+    for job in jobs:
+        th = threading.Thread(target=run, args=(job,), daemon=True)
+        add_script_run_ctx(th)
+        th.start()
+    return True
+
+
 latest_scan_date, ai_commentary, signals_df = latest
 scan_date = latest_scan_date
+
+if not signals_df.empty:
+    _warm_page_data(str(latest_scan_date), tuple(sorted(signals_df["ticker"])),
+                    signals_df.sort_values("score", ascending=False, kind="stable")["ticker"].iloc[0])
 
 if selected_date and selected_date != scan_date:
     result = db_handler.get_scan_by_date(selected_date)
@@ -1639,43 +1715,6 @@ def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
 RESULTS_WARN_DAYS = 7       # flag quarterly results due within this many days
 RESULTS_JUST_OUT_DAYS = 2   # ...or announced this recently
 SECTOR_CROWD_MIN = 4        # note when this many shortlisted stocks share a sector
-NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
-
-
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
-def _load_results_dates(tickers):
-    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
-    from concurrent.futures import ThreadPoolExecutor
-    import yfinance as yf
-
-    def one(t):
-        try:
-            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
-            return t, (pd.Timestamp(min(dates)).date() if dates else None)
-        except Exception:
-            return t, None
-
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        return dict(ex.map(one, tickers))
-
-
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
-def _load_nse_bands():
-    """{SYMBOL: (band, remarks)} from NSE's public price-band list - cached 12h; {} if unreachable."""
-    import requests
-    try:
-        r = requests.get(NSE_BANDS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
-        r.raise_for_status()
-        df = pd.read_csv(io.StringIO(r.text))
-        df.columns = [c.strip() for c in df.columns]
-        df = df[df["Series"].astype(str).str.strip().isin(["EQ", "BE"])]
-        return {str(row["Symbol"]).strip(): (str(row["Band"]).strip(), str(row["Remarks"]).strip())
-                for _, row in df.iterrows()}
-    except Exception as e:
-        print(f"[app] NSE price-band list unavailable: {e}")
-        return {}
-
-
 def _heads_up(signals):
     """
     {ticker: [(short_tag, full_sentence), ...]} - results due soon, NSE
@@ -1924,9 +1963,13 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
 
     # Header and Pin stacked, not side by side: in the split view's narrow
     # panel a side column squeezed the button to one letter per line.
+    _bd = sel_row["score_breakdown"] or {}
     st.markdown(
-        f"#### {sel_row['ticker']} ({sel_row['sector']}) — Live Score {sel_row['score']:.0f}/100"
+        f"#### {sel_row['ticker']} ({sel_row['sector']}) — Score {sel_row['score']:.0f}/100"
     )
+    if "v2_place" in _bd:   # Score v2 scan (config.SCORE_V2_ENABLED, score_v2.py)
+        st.caption(f"Score v2: #{_bd['v2_place']} of today's {_bd['v2_pool']} dips by the trees + surprise "
+                   f"model · old Score {_bd.get('score_v1', 0):.0f}/100")
     _is_pinned = sel_ticker in watchlist
     if st.button(
         "⭐ Unpin" if _is_pinned else "☆ Pin",
@@ -2159,10 +2202,14 @@ with tab_shortlist:
             # Compact view by default (better on mobile / narrow screens) - the
             # remaining columns are still available via the checkbox below, and
             # always shown in the per-row detail panel when a row is clicked.
+            # Score straight after the stock: in split view the table is narrow, and
+            # with Score 4th it was off-screen to the right (owner, 17 Dec 2026).
             compact_columns = [
-                "Ticker", "Heads-up", "Sector", "Score", "Price", "+8.5% Target", "RSI",
+                "Ticker", "Score", "Price", "+8.5% Target", "Heads-up", "Sector", "RSI",
                 "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %",
             ]
+            display_df = display_df[["Ticker", "Score"] + [c for c in display_df.columns
+                                                          if c not in ("Ticker", "Score")]]
             _filter_col1, _filter_col2 = st.columns([2, 1])
             with _filter_col1:
                 _search = st.text_input(
@@ -2245,6 +2292,14 @@ with tab_shortlist:
                     select_event = st.dataframe(
                         styled_table, width=table_width, hide_index=True,
                         on_select="rerun", selection_mode="single-row-required", key="shortlist_table",
+                        column_config={
+                            "Ticker": st.column_config.TextColumn("Ticker", pinned=True),
+                            # A 0-100 bar, so how good one stock is next to another shows at a glance.
+                            "Score": st.column_config.ProgressColumn(
+                                "Score", min_value=0, max_value=100, format="%d", pinned=True,
+                                help="Today's score out of 100 - the list is ranked by it",
+                            ),
+                        },
                     )
 
             selected_rows = select_event["selection"]["rows"] if select_event else []
@@ -2347,7 +2402,9 @@ with tab_shortlist:
                 st.markdown(
                     f"**+8.5% Target** — today's price × 1.085, the price to set a GTT sell order at.\n\n"
                     "**Score** — today's score out of 100. Rows are ranked by it (highest first; pinned "
-                    "stocks stay at the top), and it alone decides the shortlist.\n\n"
+                    "stocks stay at the top), and it alone decides the shortlist. When **Score v2** is "
+                    "switched on it is the trees + surprise model's place among today's dips (100 = its "
+                    "best dip today); the stock panel then also shows the old Score.\n\n"
                     f"**Heads-up** — things to check before buying (information only, scores unchanged): "
                     f"📅 4d = quarterly results in 4 days (📅 out = just announced); 🛑 NSE = under NSE "
                     f"surveillance; 🔒 band = tight daily price limit (5% or less); 🔒 limit = hit its "
@@ -2398,6 +2455,10 @@ with tab_shortlist:
         _breakdown_cols = [c for c in ("fib", "rsi", "macd", "swing", "sector") if c in _breakdown_df.columns]
         if _breakdown_cols and _breakdown_df[_breakdown_cols].fillna(0).to_numpy().any():
             st.markdown("### 📊 Score Breakdown by Component")
+            if any("v2_place" in (b or {}) for b in signals_df["score_breakdown"]):
+                st.caption("This scan used **Score v2** (the trees + surprise model's place among today's "
+                           "dips). The bars below are the old Score's points, shown to read each setup - "
+                           "they don't add up to Score v2.")
             _breakdown_df = _breakdown_df.merge(
                 signals_df[["ticker", "score"]].rename(columns={"ticker": "Ticker"}), on="Ticker"
             ).sort_values("score")
@@ -3248,6 +3309,7 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
                 "Model run", options=range(len(_diagnostics_files)),
                 format_func=lambda i: _labels[i], key="ml_diag_choice",
             )
+            from ml.train import load_diagnostics
             _diag = load_diagnostics(_diagnostics_files[_choice_idx].replace("_diagnostics.json", ".joblib"))
 
             if _diag is None:

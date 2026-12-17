@@ -27,10 +27,6 @@ from datetime import datetime
 import config
 import db_handler
 from ai_analyst import get_ai_recommendations, get_sector_outlook
-from ml import paper_trade as _paper_trade
-from ml import shadow_picks as _shadow_picks
-from ml.paper_trade import run_in_background as run_ml_paper_trade_in_background
-from ml.shadow_picks import run_in_background as run_shadow_picks_in_background
 from strategy import generate_shortlist
 from ta_engine import is_market_open, is_trading_day  # re-exported for callers (e.g. app.py)
 
@@ -68,8 +64,12 @@ def _run_pipeline_locked(tickers, progress_callback, background=True):
 
     shortlist, sector_trend_df = generate_shortlist(tickers=tickers, progress_callback=progress_callback)
     loaded_count = shortlist.attrs.get("loaded_count")
-    ai_commentary = get_ai_recommendations(shortlist)
-    sector_outlook = get_sector_outlook(sector_trend_df)
+    # The two AI calls don't depend on each other: run them side by side (saves ~5 s).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        _comm = ex.submit(get_ai_recommendations, shortlist)
+        _outlook = ex.submit(get_sector_outlook, sector_trend_df)
+        ai_commentary, sector_outlook = _comm.result(), _outlook.result()
     scan_date = db_handler.save_scan_results(
         shortlist, ai_commentary, universe_size=len(tickers),
         sector_trend_df=sector_trend_df, sector_outlook=sector_outlook,
@@ -86,9 +86,14 @@ def _run_pipeline_locked(tickers, progress_callback, background=True):
     # top-10%) - this deliberately makes it track the SAME stocks the ML
     # tab already shows confidence for, rather than independently scoring
     # the full universe.
+    # Imported here, not at the top: ml.paper_trade pulls in scikit-learn (~2-4 s),
+    # which the page itself doesn't need on every cold start.
+    from ml import paper_trade as _paper_trade
+    from ml import shadow_picks as _shadow_picks
+
     if not shortlist.empty:
         if background:
-            run_ml_paper_trade_in_background(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
+            _paper_trade.run_in_background(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
         else:
             _paper_trade._safe_run(tickers=shortlist["ticker"].tolist(), top_pct=1.0)
 
@@ -98,7 +103,7 @@ def _run_pipeline_locked(tickers, progress_callback, background=True):
     # touches the shortlist above.
     if list(tickers) == list(config.SCAN_UNIVERSE):
         if background:
-            run_shadow_picks_in_background(run_key=scan_date)
+            _shadow_picks.run_in_background(run_key=scan_date)
         else:
             _shadow_picks._safe_log(run_key=scan_date)
 

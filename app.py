@@ -22,13 +22,13 @@ import config
 import db_handler
 import fundamentals
 from ai_analyst import get_ai_recommendations
-from ml.train import load_diagnostics
 from scheduler import is_market_open, run_pipeline, should_auto_scan
 from strategy import compute_market_regime, generate_shortlist
 from ta_engine import (
     calculate_buy_sell_pressure,
     calculate_volume_metrics,
     describe_macd_pattern,
+    fetch_data,
     get_chart_data,
     get_index_return,
     get_reference_session,
@@ -626,8 +626,84 @@ if latest is None:
     )
     st.stop()
 
+NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_results_dates(tickers):
+    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
+    from concurrent.futures import ThreadPoolExecutor
+    import yfinance as yf
+
+    def one(t):
+        try:
+            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
+            return t, (pd.Timestamp(min(dates)).date() if dates else None)
+        except Exception:
+            return t, None
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, tickers))
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _load_nse_bands():
+    """{SYMBOL: (band, remarks)} from NSE's public price-band list - cached 12h; {} if unreachable."""
+    import requests
+    try:
+        r = requests.get(NSE_BANDS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        r.raise_for_status()
+        df = pd.read_csv(io.StringIO(r.text))
+        df.columns = [c.strip() for c in df.columns]
+        df = df[df["Series"].astype(str).str.strip().isin(["EQ", "BE"])]
+        return {str(row["Symbol"]).strip(): (str(row["Band"]).strip(), str(row["Remarks"]).strip())
+                for _, row in df.iterrows()}
+    except Exception as e:
+        print(f"[app] NSE price-band list unavailable: {e}")
+        return {}
+
+
+
+@st.cache_resource(show_spinner=False, ttl=config.PRICE_DATA_CACHE_TTL)
+def _warm_page_data(scan_key, tickers, top_ticker):
+    """
+    Speed (17 Dec 2026): starts the page's slow look-ups - index prices, results dates, NSE
+    price bands, the top stock's prices and company basics - on background threads at the
+    same time, as soon as the scan is loaded. The page then asks for each one as before and
+    gets the result that is already there (or waits for the one in flight; Streamlit runs a
+    cached look-up once even when two callers ask together). Before this they ran one after
+    another, ~10 s on a cold start. Once per scan per server process; results are unchanged.
+    """
+    import threading
+    from streamlit.runtime.scriptrunner import add_script_run_ctx
+
+    jobs = [lambda: get_index_return(),
+            lambda: _load_results_dates(tickers),
+            _load_nse_bands]
+    if top_ticker:
+        jobs += [lambda: fetch_data(top_ticker)]
+        if top_ticker not in config.GOLD_SILVER_TICKERS:
+            jobs += [lambda: fundamentals.get_company_basics(top_ticker)]
+
+    def run(job):
+        try:
+            job()
+        except Exception as e:
+            print(f"[app] warm-up look-up failed (the page will try again itself): {e}")
+
+    for job in jobs:
+        th = threading.Thread(target=run, args=(job,), daemon=True)
+        add_script_run_ctx(th)
+        th.start()
+    return True
+
+
 latest_scan_date, ai_commentary, signals_df = latest
 scan_date = latest_scan_date
+
+if not signals_df.empty:
+    _warm_page_data(str(latest_scan_date), tuple(sorted(signals_df["ticker"])),
+                    signals_df.sort_values("score", ascending=False, kind="stable")["ticker"].iloc[0])
 
 if selected_date and selected_date != scan_date:
     result = db_handler.get_scan_by_date(selected_date)
@@ -1639,43 +1715,6 @@ def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
 RESULTS_WARN_DAYS = 7       # flag quarterly results due within this many days
 RESULTS_JUST_OUT_DAYS = 2   # ...or announced this recently
 SECTOR_CROWD_MIN = 4        # note when this many shortlisted stocks share a sector
-NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
-
-
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
-def _load_results_dates(tickers):
-    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
-    from concurrent.futures import ThreadPoolExecutor
-    import yfinance as yf
-
-    def one(t):
-        try:
-            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
-            return t, (pd.Timestamp(min(dates)).date() if dates else None)
-        except Exception:
-            return t, None
-
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        return dict(ex.map(one, tickers))
-
-
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
-def _load_nse_bands():
-    """{SYMBOL: (band, remarks)} from NSE's public price-band list - cached 12h; {} if unreachable."""
-    import requests
-    try:
-        r = requests.get(NSE_BANDS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
-        r.raise_for_status()
-        df = pd.read_csv(io.StringIO(r.text))
-        df.columns = [c.strip() for c in df.columns]
-        df = df[df["Series"].astype(str).str.strip().isin(["EQ", "BE"])]
-        return {str(row["Symbol"]).strip(): (str(row["Band"]).strip(), str(row["Remarks"]).strip())
-                for _, row in df.iterrows()}
-    except Exception as e:
-        print(f"[app] NSE price-band list unavailable: {e}")
-        return {}
-
-
 def _heads_up(signals):
     """
     {ticker: [(short_tag, full_sentence), ...]} - results due soon, NSE
@@ -3258,6 +3297,7 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
                 "Model run", options=range(len(_diagnostics_files)),
                 format_func=lambda i: _labels[i], key="ml_diag_choice",
             )
+            from ml.train import load_diagnostics
             _diag = load_diagnostics(_diagnostics_files[_choice_idx].replace("_diagnostics.json", ".joblib"))
 
             if _diag is None:

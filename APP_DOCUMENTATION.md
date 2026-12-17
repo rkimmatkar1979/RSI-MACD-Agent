@@ -111,9 +111,19 @@ The steps:
 2. **Calculate indicators** for every stock (`ta_engine.analyze_ticker`): RSI(14), MACD(12, 26, 9), Fibonacci levels over 90 days, swing sizes, 10-day return, volume and more.
 3. **Sector trend.** For each sector, the average 10-day return of all its stocks in the scan.
 4. **Score every stock out of 100** (`strategy.score_setup`). See section 5.
-5. **Build the shortlist.** The top 15 scores, plus Gold and Silver. See section 6.
-6. **AI commentary.** The LLM writes a short plan (entry, stop-loss, target) for each of the top 15. It uses the technical numbers, recent news headlines and company basics (promoter holding, revenue and profit trend).
+5. **Build the shortlist.** The top 15 scores, plus Gold and Silver. See section 6. Stocks with equal scores keep the scan list's order, so the same prices always give the same list. (Before 17 Dec 2026 a tie went to whichever stock's download finished first, so a tie at 15th place could flip between two scans.)
+6. **AI commentary.** The LLM writes a short plan (entry, stop-loss, target) for each of the top 15. It uses the technical numbers, recent news headlines and company basics (promoter holding, revenue and profit trend). The sector outlook is written at the same time, not after it.
 7. **Save** the results to the database. Only the last 5 scan dates are kept.
+
+### Speed (measured 17 December 2026)
+
+| Part | Time | Notes |
+|---|---|---|
+| Price downloads + indicators, ~300 stocks | 16–26 s | Yahoo's speed sets this, and it varies a lot between runs. One bulk download and chunked downloads were both tried: no faster, so not used |
+| AI write-ups + sector outlook | ~15 s | Run side by side (was 11.5 s + 4.9 s one after the other) |
+| Earnings dates for the 250 (tracked lists; Score v2 when on) | ~63 s first time, ~2 s again the same day | Kept for 6 hours (`ml/dip_rank.py`). More threads don't help: Yahoo limits it |
+| Page, first open after the app wakes up | ~5 s (was ~17 s) | Its slow look-ups (index, results dates, NSE price bands, the top stock's prices and company basics) now start together when the scan loads (`_warm_page_data` in `app.py`), and scikit-learn only loads when ML code needs it |
+| Page, later opens and clicks | ~1–3 s | Everything is cached |
 
 ---
 

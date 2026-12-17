@@ -480,6 +480,11 @@ def generate_shortlist(tickers=None, progress_callback=None):
             if progress_callback:
                 progress_callback(completed, total, ticker)
 
+    # Back in scan-list order: threads finish in a random order, and stocks with equal
+    # scores were ranked in that order, so a tie could flip between two identical scans.
+    order = {t: i for i, t in enumerate(tickers)}
+    results.sort(key=lambda a: order.get(a["ticker"], len(order)))
+
     if full_scan and results:
         keep = scan_list_after_price_rule({a["ticker"]: a.get("close") for a in results})
         results = [a for a in results if a["ticker"] in keep]
@@ -550,7 +555,7 @@ def generate_shortlist(tickers=None, progress_callback=None):
     in_sector = ranked.groupby("sector", dropna=False).cumcount() + 1
     top_stocks = ranked[in_sector <= config.SHORTLIST_MAX_PER_SECTOR].head(config.SHORTLIST_MAX_SIZE)
     shortlist_df = pd.concat([top_stocks, commodities_df], ignore_index=True)
-    shortlist_df = shortlist_df.sort_values("score", ascending=False).reset_index(drop=True)
+    shortlist_df = shortlist_df.sort_values("score", ascending=False, kind="stable").reset_index(drop=True)
 
     for idx, row in shortlist_df.iterrows():
         if row["ticker"] in config.GOLD_SILVER_TICKERS:

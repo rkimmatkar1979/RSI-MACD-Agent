@@ -250,8 +250,9 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 2. **Search, sector filter and three switches:** 🖥️ **Split view** (on by default), 📱 **Card view**, **Show all columns**.
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
+   - **Ticker** and **Score** come first and stay in place while the table scrolls sideways. Score is drawn as a 0–100 bar with the number, so stocks can be compared at a glance (17 Dec 2026: in the narrow split view, Score used to be the 4th column, off-screen to the right).
    - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
-   - **Score** (today's score out of 100; the only ranking on the page), Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
+   - Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
    - **Row order:** pinned ⭐ stocks first, then by **Score**, highest first. The Score alone decides the order and which 15 stocks are on the shortlist (owner's choice, 16 Dec 2026: one number, no second ranking on the page).
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
    - Header `<Ticker> (<Sector>) — Live Score <X>/100`, and the ☆ Pin button.

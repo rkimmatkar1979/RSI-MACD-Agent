@@ -2202,10 +2202,14 @@ with tab_shortlist:
             # Compact view by default (better on mobile / narrow screens) - the
             # remaining columns are still available via the checkbox below, and
             # always shown in the per-row detail panel when a row is clicked.
+            # Score straight after the stock: in split view the table is narrow, and
+            # with Score 4th it was off-screen to the right (owner, 17 Dec 2026).
             compact_columns = [
-                "Ticker", "Heads-up", "Sector", "Score", "Price", "+8.5% Target", "RSI",
+                "Ticker", "Score", "Price", "+8.5% Target", "Heads-up", "Sector", "RSI",
                 "MACD-Signal Diff (dir)", "Nearest Fib", "Fib Dist %",
             ]
+            display_df = display_df[["Ticker", "Score"] + [c for c in display_df.columns
+                                                          if c not in ("Ticker", "Score")]]
             _filter_col1, _filter_col2 = st.columns([2, 1])
             with _filter_col1:
                 _search = st.text_input(
@@ -2288,6 +2292,14 @@ with tab_shortlist:
                     select_event = st.dataframe(
                         styled_table, width=table_width, hide_index=True,
                         on_select="rerun", selection_mode="single-row-required", key="shortlist_table",
+                        column_config={
+                            "Ticker": st.column_config.TextColumn("Ticker", pinned=True),
+                            # A 0-100 bar, so how good one stock is next to another shows at a glance.
+                            "Score": st.column_config.ProgressColumn(
+                                "Score", min_value=0, max_value=100, format="%d", pinned=True,
+                                help="Today's score out of 100 - the list is ranked by it",
+                            ),
+                        },
                     )
 
             selected_rows = select_event["selection"]["rows"] if select_event else []

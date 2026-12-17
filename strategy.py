@@ -529,6 +529,17 @@ def generate_shortlist(tickers=None, progress_callback=None):
     commodities_df = df[is_commodity]
     stocks_df = df[~is_commodity]
 
+    # --- Score v2 (off by default, config.SCORE_V2_ENABLED): the Score becomes the
+    # trees + surprise model's 0-100 place among today's dips. Falls back to the
+    # normal Score by itself on any failure (see score_v2.py).
+    score_version = "v1"
+    if config.SCORE_V2_ENABLED and not stocks_df.empty:
+        import score_v2
+        stocks_df, note = score_v2.rescore(stocks_df)
+        print(f"[strategy] {note}")
+        if note.startswith("Score v2 used"):
+            score_version = "v2"
+
     # Highest scores first, at most SHORTLIST_MAX_PER_SECTOR per sector (the next
     # best stock from another sector fills the gap). Scores are unchanged.
     ranked = stocks_df.sort_values("score", ascending=False, kind="stable")
@@ -558,4 +569,5 @@ def generate_shortlist(tickers=None, progress_callback=None):
     shortlist_df = shortlist_df[SHORTLIST_COLUMNS]
     # Display-only: how many tickers actually loaded (Shortlist health bar).
     shortlist_df.attrs["loaded_count"] = len(results)
+    shortlist_df.attrs["score_version"] = score_version
     return shortlist_df, sector_trend_df

@@ -1924,9 +1924,13 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
 
     # Header and Pin stacked, not side by side: in the split view's narrow
     # panel a side column squeezed the button to one letter per line.
+    _bd = sel_row["score_breakdown"] or {}
     st.markdown(
-        f"#### {sel_row['ticker']} ({sel_row['sector']}) — Live Score {sel_row['score']:.0f}/100"
+        f"#### {sel_row['ticker']} ({sel_row['sector']}) — Score {sel_row['score']:.0f}/100"
     )
+    if "v2_place" in _bd:   # Score v2 scan (config.SCORE_V2_ENABLED, score_v2.py)
+        st.caption(f"Score v2: #{_bd['v2_place']} of today's {_bd['v2_pool']} dips by the trees + surprise "
+                   f"model · old Score {_bd.get('score_v1', 0):.0f}/100")
     _is_pinned = sel_ticker in watchlist
     if st.button(
         "⭐ Unpin" if _is_pinned else "☆ Pin",
@@ -2347,7 +2351,9 @@ with tab_shortlist:
                 st.markdown(
                     f"**+8.5% Target** — today's price × 1.085, the price to set a GTT sell order at.\n\n"
                     "**Score** — today's score out of 100. Rows are ranked by it (highest first; pinned "
-                    "stocks stay at the top), and it alone decides the shortlist.\n\n"
+                    "stocks stay at the top), and it alone decides the shortlist. When **Score v2** is "
+                    "switched on it is the trees + surprise model's place among today's dips (100 = its "
+                    "best dip today); the stock panel then also shows the old Score.\n\n"
                     f"**Heads-up** — things to check before buying (information only, scores unchanged): "
                     f"📅 4d = quarterly results in 4 days (📅 out = just announced); 🛑 NSE = under NSE "
                     f"surveillance; 🔒 band = tight daily price limit (5% or less); 🔒 limit = hit its "
@@ -2398,6 +2404,10 @@ with tab_shortlist:
         _breakdown_cols = [c for c in ("fib", "rsi", "macd", "swing", "sector") if c in _breakdown_df.columns]
         if _breakdown_cols and _breakdown_df[_breakdown_cols].fillna(0).to_numpy().any():
             st.markdown("### 📊 Score Breakdown by Component")
+            if any("v2_place" in (b or {}) for b in signals_df["score_breakdown"]):
+                st.caption("This scan used **Score v2** (the trees + surprise model's place among today's "
+                           "dips). The bars below are the old Score's points, shown to read each setup - "
+                           "they don't add up to Score v2.")
             _breakdown_df = _breakdown_df.merge(
                 signals_df[["ticker", "score"]].rename(columns={"ticker": "Ticker"}), on="Ticker"
             ).sort_values("score")

@@ -207,6 +207,17 @@ Volume is shown on screen but **adds no points**. Adding it was tested, and it d
 
 In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highest about 90).
 
+### Score v2 (built 17 December 2026, switched OFF)
+
+`SCORE_V2_ENABLED = False` in `config.py`; the code is in `score_v2.py`. When switched on, the Score becomes the **trees + surprise** model's place among today's dips, as 0–100 (100 = the model's best dip today). It is the same model as the "New: trees + surprise" test list (`ml/dip_rank.py`).
+- Only stocks at least 5% below their 90-day high get a Score v2 (the dips the model was trained on), so only they can make the Shortlist.
+- All Shortlist rules stay: under-₹100 swap, score ≥ 20, skip new listings, max 3 per sector, top 15, Gold/Silver always shown, sell at +8% within about 3 months.
+- The page still shows one Score, ranked by it. The stock panel adds a line like "Score v2: #4 of today's 175 dips · old Score 30/100". The plain reasons and the breakdown bars still show the old Score's RSI / MACD / Fib / swing / sector points, so the setup can still be read.
+- **Safety:** if the model, the earnings data (needed for at least half the stocks) or anything else fails, the scan uses the normal Score by itself.
+- **Why:** 10-year backtest 2018 – Sep 2026: ₹18,470 vs ₹13,631 per 100 trades of ₹10,000 for the current Shortlist, with more winners (69 vs 65 per 100). It lost in 2018, its first test year.
+- **Decision rule (set 17 Dec 2026):** once trees + surprise has 75+ finished live trades in the ML tab's verdict card (around March 2027), switch it on if it made more money than the current Score **and** had no more deep losers (>15% down). Otherwise keep the current Score. To switch: set `SCORE_V2_ENABLED = True` and push.
+- **First check (17 Dec 2026):** one real scan with it on ranked 175 dips with earnings data for 97% of stocks. 12 of its 15 picks matched the tracked trees + surprise list; the other 3 differ only because of the Shortlist rules. It shared just 1 stock with the normal Score's list that day.
+
 ---
 
 ## 7. The app's screens (tabs) and features
@@ -704,6 +715,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
 | `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
+| `SCORE_V2_ENABLED` | False | Score = trees + surprise model's 0–100 place among today's dips (see section 6) |
 | `SCAN_MIN_PRICE` | 100 | Nifty 100 / Midcap 150 stocks under this many rupees leave the scan list; the same number of `SMALLCAP_FILL_ORDER` stocks join (0 = off) |
 | `SHORTLIST_MIN_SCORE` | 20 | Minimum score to be shown |
 | `AI_TOP_PICKS_COUNT` | 15 | Stocks that get an AI write-up |
@@ -749,6 +761,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
 | `company_names.json` | Company name of each stock, used to search Google News for headlines |
+| `score_v2.py` | Score v2: turns the trees + surprise model into the 0–100 Score when `SCORE_V2_ENABLED` is on; falls back to the normal Score on any failure |
 | `listing.py`, `listing_dates.json` | First trading date of each stock, for the "skip recent listings" rule; a stock missing from the file is looked up once on Yahoo |
 | `market_state` table | Market breadth (share above the 200-day average) per scan date, saved by `ml/shadow_picks.py`; drives the weak-market banner |
 | `ml/models/shadow_ml2_trees.json` | The ML-2 tree model used in the combined score (with a `_meta.json` describing it) |

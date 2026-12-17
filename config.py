@@ -452,6 +452,15 @@ SCAN_UNIVERSE = (
 # (10-year test on a top-10 list: skipping under-Rs 100 stocks +Rs 757 per 100 trades, z 0.86.)
 # 0 turns the rule off.
 SCAN_MIN_PRICE = 100
+# Score v2 (built 17 Dec 2026, see score_v2.py): the Score becomes the "trees + surprise" model's
+# 0-100 place among today's dips (stocks 5%+ below their 90-day high; others can't be shortlisted).
+# OFF until the owner switches it on. Planned decision: once trees + surprise has 75+ finished live
+# trades in the ML tab's verdict card, switch if it made more money than the current Score with no
+# more deep losers (>15% down). 10-year backtest 2018 - Sep 2026: Rs 18,470 vs Rs 13,631 per 100
+# trades of Rs 10,000 for the current Shortlist; lost in 2018. Falls back to the normal Score by
+# itself if the model or the earnings data fails.
+SCORE_V2_ENABLED = False
+
 # Nifty Smallcap 50 members not already in the 250, largest market cap first (16 Dec 2026).
 SMALLCAP_FILL_ORDER = [
     "RBLBANK.NS", "SONACOMS.NS", "NAVINFLUOR.NS", "WELCORP.NS", "GLAND.NS", "AEGISLOG.NS",

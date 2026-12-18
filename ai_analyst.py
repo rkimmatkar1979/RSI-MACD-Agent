@@ -104,26 +104,26 @@ def _format_news(tickers):
     Returns a plain-text section listing up to config.NEWS_HEADLINE_COUNT
     headlines per ticker, or a note that none were found.
     """
-    headlines_by_ticker = {}
-    with ThreadPoolExecutor(max_workers=min(len(tickers), config.SCAN_MAX_WORKERS)) as executor:
-        future_to_ticker = {executor.submit(fetch_news, t): t for t in tickers}
-        for future in as_completed(future_to_ticker):
-            ticker = future_to_ticker[future]
-            try:
-                headlines_by_ticker[ticker] = future.result()
-            except Exception as e:
-                print(f"[ai_analyst] Failed to fetch news for {ticker}: {e}")
-                headlines_by_ticker[ticker] = []
+    import news
+    try:
+        found = news.for_many(list(tickers))
+    except Exception as e:
+        print(f"[ai_analyst] Failed to fetch news: {e}")
+        found = {}
 
     lines = []
     for ticker in tickers:
-        headlines = headlines_by_ticker.get(ticker, [])
-        if headlines:
-            lines.append(f"{ticker}:")
-            for headline in headlines:
-                lines.append(f"  - {headline}")
-        else:
-            lines.append(f"{ticker}: (no recent news available)")
+        heads, files = found.get(ticker, ([], []))
+        heads = heads[:config.NEWS_HEADLINE_COUNT + 2]
+        files = files[:config.NEWS_HEADLINE_COUNT + 2]
+        if not heads and not files:
+            lines.append(f"{ticker}: (no recent news or company filings)")
+            continue
+        lines.append(f"{ticker}:")
+        for h in heads:
+            lines.append(f"  - {h['date']:%d %b}: {h['title']} ({h['source']})")
+        for f in files:
+            lines.append(f"  - {f['date']:%d %b}: company filing to BSE - {f['category']}: {f['title']}")
     return "\n".join(lines)
 
 
@@ -422,7 +422,7 @@ def get_drop_reasons(stocks):
         "- the whole sector falling (sector move clearly negative), or\n"
         "- the broad market / no clear reason (say 'No clear company news - ...').\n"
         "Plain words, no jargon, no advice to buy or sell.\n\n"
-        f"Price facts:\n{facts}\n\nRecent headlines:\n{news}\n\n"
+        f"Price facts:\n{facts}\n\nRecent headlines and the company's own filings to BSE:\n{news}\n\n"
         'Answer with ONLY a JSON object mapping each ticker exactly as given to its line, e.g. '
         '{"ABC.NS": "Fell after weak quarterly results and a margin warning."}'
     )

@@ -683,7 +683,9 @@ def _warm_page_data(scan_key, tickers, top_ticker):
     if top_ticker:
         jobs += [lambda: fetch_data(top_ticker)]
         if top_ticker not in config.GOLD_SILVER_TICKERS:
-            jobs += [lambda: fundamentals.get_company_basics(top_ticker)]
+            import news
+            jobs += [lambda: fundamentals.get_company_basics(top_ticker),
+                     lambda: news.headlines(top_ticker), lambda: news.filings(top_ticker)]
 
     def run(job):
         try:
@@ -2074,6 +2076,49 @@ def _render_stock_detail(sel_ticker, show_basics=True):
             "No AI write-up for this stock yet - only the top-ranked picks "
             "get a full Entry/Stop-Loss/Take-Profit analysis at scan time."
         )
+
+    if sel_ticker not in config.GOLD_SILVER_TICKERS:
+        _render_news(sel_ticker)
+
+
+def _md_text(text):
+    """Plain text safe inside Streamlit markdown (no stray links, bold or $...$ maths)."""
+    return re.sub(r"([\\`*_\[\]$<>#|])", r"\\\1", str(text))
+
+
+def _render_news(ticker):
+    """
+    "📰 News & company filings" for the selected stock (17 Dec 2026): the last 14 days of
+    headlines (Google News + Bing News, Yahoo when those are thin) and the company's own BSE
+    filings, routine paperwork left out (news.py). Information only - never part of the Score.
+    """
+    import news
+    st.markdown("#### 📰 News & company filings")
+    st.caption("Last 14 days. Information only: news never changes the Score (three tests on 5 years "
+               "of company filings found no way to pick better dips from it).")
+    with st.spinner("Fetching news..."):
+        heads, files = news.headlines(ticker), news.filings(ticker)
+    col_h, col_f = st.columns(2)
+    with col_h:
+        st.markdown("**Headlines**")
+        if heads:
+            st.markdown("\n".join(
+                f"- {h['date']:%d %b} · " + (f"[{_md_text(h['title'])}]({h['url']})" if h.get("url") else _md_text(h["title"]))
+                + (f" · *{_md_text(h['source'])}*" if h.get("source") else "")
+                for h in heads))
+        else:
+            st.caption("No headlines naming the company in the last 14 days.")
+    with col_f:
+        st.markdown("**Company filings to BSE**")
+        if files:
+            st.markdown("\n".join(
+                f"- {f['date']:%d %b} · **{_md_text(f['category'])}:** "
+                + (f"[{_md_text(f['title'])}]({f['url']})" if f.get("url") else _md_text(f["title"]))
+                for f in files))
+        elif news._bse_code(ticker):
+            st.caption("No company filings in the last 14 days (routine paperwork left out).")
+        else:
+            st.caption("Not listed on BSE, so no filings here; check NSE's announcements page.")
 
 
 with tab_shortlist:

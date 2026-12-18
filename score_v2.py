@@ -43,7 +43,9 @@ def rescore(stocks_df):
         bd = stocks_df["score_breakdown"].apply(lambda b: b or {})
         d = pd.DataFrame({
             "ticker": stocks_df["ticker"].to_numpy(), "sector": stocks_df["sector"].to_numpy(),
-            "live": stocks_df["score"].to_numpy(), "close": stocks_df["close"].to_numpy(),
+            # the plain score the model was trained on (before the bad-fundamentals points)
+            "live": (stocks_df["score"] - bd.apply(lambda b: b.get("fundamentals", 0.0))).to_numpy(),
+            "close": stocks_df["close"].to_numpy(),
             **{f"p_{k}": bd.apply(lambda b, k=k: b.get(k, 0.0)).to_numpy()
                for k in ("fib", "rsi", "macd", "swing", "sector")},
         })
@@ -70,7 +72,9 @@ def rescore(stocks_df):
 
         out["score_breakdown"] = out.apply(_breakdown, axis=1)
         out["reasons"] = out.apply(_reasons, axis=1)
-        out["score"] = out["ticker"].map(pct).astype(float)
+        # the owner's bad-fundamentals points (18 Dec 2026) still come off Score v2
+        out["score"] = (out["ticker"].map(pct).astype(float)
+                        + out["score_breakdown"].map(lambda b: b.get("fundamentals", 0.0))).clip(lower=0)
         return out, f"Score v2 used: {n} dips ranked, earnings data for {coverage:.0%} of stocks"
     except Exception as e:  # never break the scan
         return stocks_df, f"Score v2 failed ({e}) - normal Score used"

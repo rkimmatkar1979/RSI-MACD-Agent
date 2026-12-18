@@ -189,6 +189,17 @@ Uses the lowest low and highest high of the last **90 sessions**. The levels are
 - The sector's average 10-day return must be **≥ +1.5%**, **and** the stock must already show a turn: RSI points, a MACD cross or the MACD early sign.
 - If both are true: **5**. Otherwise 0.
 
+### 5.5b Bad fundamentals (points off: −10 each, since 18 Dec 2026)
+
+The owner's rule: discourage companies with weak fundamentals. **10 points come off the Score for each** of these (`SCORE_FUND_PENALTY = 10`):
+- **High debt:** debt more than 1.5× the company's own money (equity) (`FUND_MAX_DEBT_EQUITY`). Not applied to Banking / Financial Services, where borrowing is the business.
+- **Loss-making:** a net loss over the last 12 months.
+- **Expensive:** P/E more than 2× the median P/E of its sector among the stocks scanned that day (`FUND_MAX_PE_VS_SECTOR`). Not counted on top of a loss (a loss has no P/E).
+
+Data is Yahoo's (trailing P/E, debt/equity, last-12-month profit), looked up once a day for every scanned stock (~12 s, after the prices) and cached; a stock with no data loses no points. On 18 Dec 2026, 65 of 296 stocks lost points (46 expensive, 14 high debt, 9 loss-making; 4 lost 20), and 4 of the top 15 changed (ADANIGREEN, JUBLFOOD, JSWENERGY and PAYTM made way for SUPREMEIND, UPL, INDUSTOWER and INFY). The stock panel says how many points came off and why, the Heads-up column shows `⚠️ −10`, and the score breakdown chart draws the points off as a grey bar left of zero.
+
+**Why:** on 10 years of yearly results (2016 – Sep 2026, section 10D), dips with any of the three made less money (₹13,068 vs ₹15,851 per 100 trades) and lost more than 15% more often (10.4 vs 8.5 per 100). They were **not** slower to reach +8% (33 days vs 35 on average). About 1 in 3 picks of any kind isn't out by day 63. On the top 15 the rule added **+₹1,283 per 100 trades** (z 1.60) and cut deep losers 8.5 → 8.0, below the +₹2,000 pass bar; adopted as the owner's rule. Score v2 (off) gets the same points off its 0-100 place.
+
 ### 5.6 Volume
 
 Volume is shown on screen but **adds no points**. Adding it was tested, and it didn't help.
@@ -252,7 +263,7 @@ Laid out for quick daily use, including on a phone. Top to bottom:
    - A **⚖️ heads-up line** appears when 4 or more shortlisted stocks share a sector.
 3. **Shortlist table** of the top 15 plus Gold and Silver. Columns:
    - **Ticker** and **Score** come first and stay in place while the table scrolls sideways. Score is drawn as a 0–100 bar with the number, so stocks can be compared at a glance (17 Dec 2026: in the narrow split view, Score used to be the 4th column, off-screen to the right).
-   - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session. Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
+   - **Heads-up** (information only, never changes a score): `📅 4d` quarterly results in 4 days (`📅 out` just announced), `🛑 NSE` under NSE surveillance, `🔒 band` a daily price limit of 5% or less, `🔒 limit` hit its price limit on the last session, `⚠️ −10` points taken off the Score for bad fundamentals (section 5.5b; this one *does* change the Score). Results dates come from Yahoo; price limits from NSE's public list (`sec_list.csv`).
    - Price, **+8.5% Target** (price × 1.085, for a GTT sell order), RSI, MACD, Fib level and distance. More columns with "Show all columns".
    - **Row order:** pinned ⭐ stocks first, then by **Score**, highest first. The Score alone decides the order and which 15 stocks are on the shortlist (owner's choice, 16 Dec 2026: one number, no second ranking on the page).
 4. **Selected stock.** In split view it sits to the right of the table; on a phone it stacks below.
@@ -603,6 +614,7 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
 - **Analyst upgrades/downgrades** could not be tested: Yahoo has no rating-change history for Indian stocks.
 - **News and promoter pledges** (5 years of BSE filings, Jan 2022 – Sep 2026, 225,795 filings; 33,283 dips at least 8% below the 90-day high). Per 100 trades of ₹10,000: no news in 7 days ₹11,088 vs company news ₹12,088 (no real difference); management resignation in 30 days ₹8,991; credit rating filing ₹17,002; **promoter pledge filing in 90 days ₹17,653 vs ₹11,134 without** (pledge filings did *better*). Filters on the trees + surprise picks: skipping resignations +₹343 (z 0.49), clarifications ±0, pledge filings −₹1,131 (z −2.35), company news −₹2,749, no-news-only −₹2,026. **None helps; rejected.**
 - **News round 2** (same filings, rules fixed beforehand). Among dips, per 100 trades: buyback in 90 days ₹22,459; heavy pledging (3+ filings in 90 days) ₹27,227; trouble filings (raid, penalty, fraud, strike) ₹10,802; order win ₹9,108; fell 4%+ on a day with a filing ₹38,175 (290 dips) vs ₹19,300 without. On the trees + surprise picks: prefer buybacks +₹520 (z 1.85) and prefer order wins +₹424 (z 0.95), both better in all three periods but too small to pass; skipping trouble −₹624, heavy pledging −₹1,139, top-management exits −₹303; preferring big-holder filings −₹295. **None passes; rejected.** Pledge filings don't say whether a pledge was created or released.
+- **Discouraging bad fundamentals** (18 Dec 2026, owner's request: picks with a bad P/E or debt seemed slow to reach +8%; yearly results, rules fixed beforehand; Apr 2016 – Sep 2026). "Bad" = debt/equity over 1.5 (not banks / finance), P/E over 2× its sector's median, or loss-making. **Bad-fundamental dips are not slower:** they reach +8% a little faster (33 days of money tied up vs 35; 69 winners vs 66 per 100), but they lose big more often (10.4 deep losers vs 8.5) and make less (₹13,068 vs ₹15,851 per 100 trades). About 1 in 3 of all picks isn't out by day 63, bad fundamentals or not. On the Shortlist top 15 (now ₹15,664, 8.5 deep losers): −10 points per bad thing **+₹1,283 (z 1.60), deep losers 8.0**, days tied up unchanged, worse in 2 of 6 periods; −5 points +₹899 (z 1.64); skip any bad thing +₹823 (z 1.02); skip loss-making only +₹490. Below the pass bar; **adopted anyway as the owner's rule (−10 per bad thing, section 5.5b)**.
 - **News round 3** (17 Dec 2026, same BSE filings, routine ones such as trading-window notices left out; rules fixed beforehand). Was a big fall "explained" by a company filing? Among dips 5%+ below the 90-day high, per 100 trades: fell 4%+ on a day **with** a filing ₹18,675 (442 dips); fell 4%+ with **no** filing ₹25,899 (582 dips, 77 winners per 100); all dips ₹11,575; 3+ filings in 7 days ₹14,045 vs none ₹9,261. On the trees + surprise picks: preferring explained falls +₹3 (z 0.02); skipping unexplained falls −₹178; preferring news-heavy stocks −₹2,495 (z −2.30, worse in every period). **None passes; rejected.** Unexplained falls did *better*, the opposite of the idea.
 - **Five more tests** (2018 – Sep 2026, your 250; rules fixed beforehand). None passes:
   - *Sector-wide vs lone dips:* lone dips (under 20% of the sector dipping) made only ₹800 per 100 trades, but they are rare (107 of 63,551) and the tree ranking already avoids them; preferring sector-wide dips −₹1,267, skipping lone dips −₹70.
@@ -729,6 +741,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `SCORE_*` | 10 / 5 / 25 / 30 / 15 / 30 / 5 | Points: Fib key / Fib other / RSI / MACD / MACD early / Swing / Sector |
 | `SHORTLIST_MAX_SIZE` | 15 | Top N stocks shown |
 | `SHORTLIST_MAX_PER_SECTOR` | 3 | At most this many Shortlist picks from one sector |
+| `SCORE_FUND_PENALTY` | 10 | Points off the Score per bad fundamental (high debt, loss-making, expensive P/E); 0 = off |
+| `FUND_MAX_DEBT_EQUITY` / `FUND_MAX_PE_VS_SECTOR` | 1.5 / 2.0 | "High debt" and "expensive" lines; `FUND_NO_DEBT_RULE_SECTORS` = Banking, Financial Services |
 | `SHORTLIST_SKIP_LISTED_UNDER_DAYS` | 730 | Leave out stocks first traded fewer than this many days ago (0 = off) |
 | `SCORE_V2_ENABLED` | False | Score = trees + surprise model's 0–100 place among today's dips (see section 6) |
 | `SCAN_MIN_PRICE` | 100 | Nifty 100 / Midcap 150 stocks under this many rupees leave the scan list; the same number of `SMALLCAP_FILL_ORDER` stocks join (0 = off) |
@@ -762,7 +776,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ta_engine.py` | Downloads prices and calculates indicators (`analyze_ticker`, `calculate_rsi`, `calculate_macd`, `calculate_fibonacci_levels`, `median_up_swing_pct` and others) |
 | `strategy.py` | `score_setup` (the score), `generate_shortlist` (top 15 + Gold/Silver), `compute_market_regime` (Risk-On/Off) |
 | `ai_analyst.py` | Builds the LLM prompt and gets the entry/stop-loss/target write-ups |
-| `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding |
+| `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding. `scan_ratios` / `ratios_for`: P/E, debt and profit for the bad-fundamentals points (`strategy.fundamentals_penalty`) |
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |

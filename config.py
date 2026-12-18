@@ -188,6 +188,17 @@ SCORE_VOLUME = 15
 SCORE_SWING_POTENTIAL = 30
 SCORE_SECTOR_TREND = 5
 
+# Discourage bad fundamentals (owner's rule, 18 Dec 2026): SCORE_FUND_PENALTY points off the Score
+# for EACH of: debt/equity over FUND_MAX_DEBT_EQUITY (not banks / finance, where borrowing is the
+# business), P/E over FUND_MAX_PE_VS_SECTOR x its sector's median P/E in the scan, loss-making.
+# Data: Yahoo (trailing P/E, debt/equity, last-12-month profit), cached a day; missing = no penalty.
+# 10-year test (yearly results, 2016 - Sep 2026, top 15): +Rs 1,283 per 100 trades of Rs 10,000
+# (z 1.60), deep losers 8.5 -> 8.0 per 100, days to +8% unchanged. 0 = off.
+SCORE_FUND_PENALTY = 10
+FUND_MAX_DEBT_EQUITY = 1.5
+FUND_MAX_PE_VS_SECTOR = 2.0
+FUND_NO_DEBT_RULE_SECTORS = ["Banking", "Financial Services"]
+
 SHORTLIST_MAX_SIZE = 15
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
 # At most this many Shortlist picks from one sector (owner's choice, Dec 2026). On the

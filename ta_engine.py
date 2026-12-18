@@ -486,93 +486,14 @@ def calculate_52week_range(df, close):
     return week52_high, week52_low, pct_from_52w_high
 
 
-_COMPANY_NAMES = None
-
-
-def _company_name(ticker):
-    """Company name from company_names.json (e.g. "Yes Bank"), else the bare symbol."""
-    global _COMPANY_NAMES
-    if _COMPANY_NAMES is None:
-        import json
-        import os
-        try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "company_names.json"),
-                      encoding="utf-8") as f:
-                _COMPANY_NAMES = json.load(f)
-        except (OSError, ValueError):
-            _COMPANY_NAMES = {}
-    return _COMPANY_NAMES.get(ticker) or ticker.split(".")[0]
-
-
-def _yahoo_headlines(ticker, limit):
-    headlines = []
-    for item in yf.Ticker(ticker).news or []:
-        if not isinstance(item, dict):
-            continue
-        # Newer yfinance versions nest article fields under "content".
-        title = item.get("content", item).get("title")
-        if title:
-            headlines.append(title)
-        if len(headlines) >= limit:
-            break
-    return headlines
-
-
-def _google_news_headlines(ticker, limit, days=14):
-    """Newest headlines naming the company from Google News' public RSS search
-    (no key needed). Titles end in " - <publisher>", which is dropped. Only
-    headlines that name the company (or its NSE symbol) are kept."""
-    import xml.etree.ElementTree as ET
-    from email.utils import parsedate_to_datetime
-
-    import requests
-
-    name = _company_name(ticker)
-    symbol = ticker.split(".")[0].lower()
-    # "Housing and Urban Development Corporation" is "HUDCO" in headlines: any
-    # of the name's first two words also counts (unless very short or generic).
-    words = [w for w in name.lower().split()[:2] if len(w) > 3 and w not in {"india", "bank", "tata", "adani"}]
-    r = requests.get(
-        "https://news.google.com/rss/search",
-        params={"q": f'"{name}" share when:{days}d', "hl": "en-IN", "gl": "IN", "ceid": "IN:en"},
-        headers={"User-Agent": "Mozilla/5.0"}, timeout=15,
-    )
-    r.raise_for_status()
-    items = []
-    for it in ET.fromstring(r.content).findall("./channel/item"):
-        title = (it.findtext("title") or "").rsplit(" - ", 1)[0].strip()
-        try:
-            when = parsedate_to_datetime(it.findtext("pubDate") or "")
-        except (TypeError, ValueError):
-            continue
-        low = title.lower()
-        if title and (name.lower() in low or symbol in low.split() or any(w in low for w in words)):
-            items.append((when, title))
-    items.sort(reverse=True)
-    return [t for _, t in items[:limit]]
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
 def fetch_news(ticker, limit=config.NEWS_HEADLINE_COUNT):
     """
-    Recent news headlines for a ticker (newest first, possibly empty): Yahoo
-    Finance first, then Google News when Yahoo has none or refuses (Yahoo's
-    news feed for NSE stocks has been down since Dec 2026).
-
-    Never raises - news is best-effort context for the AI write-ups, not part
-    of the mathematical screen.
+    Recent news headlines for a ticker (newest first, possibly empty), as plain strings for the
+    AI prompts. Google News + Bing News (+ Yahoo when those are thin) - see news.headlines.
+    Never raises - news is best-effort context for the AI write-ups, not part of the screen.
     """
-    try:
-        headlines = _yahoo_headlines(ticker, limit)
-        if headlines:
-            return headlines
-    except Exception:
-        pass
-    try:
-        return _google_news_headlines(ticker, limit)
-    except Exception as e:
-        print(f"[ta_engine] No news for {ticker} (Yahoo and Google News both failed): {e}")
-        return []
+    import news
+    return [h["title"] for h in news.headlines(ticker)[:limit]]
 
 
 def analyze_ticker(ticker):

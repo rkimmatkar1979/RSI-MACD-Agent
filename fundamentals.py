@@ -232,6 +232,50 @@ def get_screener_cashflow(ticker: str) -> pd.DataFrame | None:
     return _screener_to_df(_scrape_screener_page(ticker).get("cashflow"))
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def scan_ratios(ticker: str) -> dict:
+    """
+    P/E (trailing), debt/equity (as a ratio, e.g. 0.45) and last-12-month profit from Yahoo, for
+    the Score's bad-fundamentals rule (strategy.fundamentals_penalty). Cached a day; a failed
+    look-up isn't cached and returns {} (no penalty).
+    """
+    try:
+        info = yf.Ticker(ticker).info or {}
+    except Exception:
+        info = {}
+    if not info:
+        raise _NoRatios()
+    de = info.get("debtToEquity")
+    return {"pe": info.get("trailingPE"), "de": de / 100 if isinstance(de, (int, float)) else None,
+            "profit": info.get("netIncomeToCommon")}
+
+
+class _NoRatios(Exception):
+    """Raised inside the cached look-up so an empty answer is not cached."""
+
+
+def ratios_for(tickers) -> dict:
+    """
+    {ticker: scan_ratios(ticker)} for many stocks (6 at a time); stocks that fail are tried once
+    more, 2 at a time; still failing gives {} (no points off). Prints the coverage.
+    """
+    def one(t):
+        try:
+            return t, scan_ratios(t)
+        except Exception:
+            return t, {}
+    tickers = list(tickers)
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        out = dict(ex.map(one, tickers))
+    missing = [t for t, v in out.items() if not v]
+    if missing:
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            out.update(dict(ex.map(one, missing)))
+    got = sum(1 for v in out.values() if v)
+    print(f"[fundamentals] P/E, debt and profit for {got} of {len(tickers)} stocks")
+    return out
+
+
 @st.cache_data(ttl=604800, show_spinner=False)
 def _yahoo_basics(ticker: str):
     """Yahoo part of the company basics (info, quarterly P&L, annual cash flow), fetched in parallel."""

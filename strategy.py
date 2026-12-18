@@ -376,6 +376,43 @@ def score_setup(analysis, sector_trend_pct):
 SECTOR_TREND_COLUMNS = ["sector", "trend_week_pct", "trend_month_pct"]
 
 
+def fundamentals_penalty(stocks, ratios=None):
+    """
+    Owner's rule (18 Dec 2026): config.SCORE_FUND_PENALTY points off for each bad fundamental -
+    debt/equity over FUND_MAX_DEBT_EQUITY (not banks / finance), P/E over FUND_MAX_PE_VS_SECTOR x
+    the median P/E of its sector among `stocks`, loss-making. stocks: [(ticker, sector)].
+    Returns {ticker: (points_off, [plain reasons])}; missing data counts as fine.
+    """
+    if not config.SCORE_FUND_PENALTY or not stocks:
+        return {}
+    if ratios is None:
+        import fundamentals
+        ratios = fundamentals.ratios_for([t for t, _ in stocks])
+    pe_by_sector = {}
+    for t, sec in stocks:
+        pe = (ratios.get(t) or {}).get("pe")
+        if isinstance(pe, (int, float)) and pe > 0:
+            pe_by_sector.setdefault(sec, []).append(pe)
+    median = {s: float(pd.Series(v).median()) for s, v in pe_by_sector.items() if len(v) >= 3}
+    out = {}
+    for t, sec in stocks:
+        r = ratios.get(t) or {}
+        why = []
+        de, pe, profit = r.get("de"), r.get("pe"), r.get("profit")
+        if (isinstance(de, (int, float)) and de > config.FUND_MAX_DEBT_EQUITY
+                and sec not in config.FUND_NO_DEBT_RULE_SECTORS):
+            why.append(f"high debt: {de:.1f}x its equity (over {config.FUND_MAX_DEBT_EQUITY})")
+        if isinstance(profit, (int, float)) and profit < 0:
+            why.append("loss-making over the last 12 months")
+        elif isinstance(pe, (int, float)) and pe > 0 and sec in median and pe > config.FUND_MAX_PE_VS_SECTOR * median[sec]:
+            why.append(f"expensive: P/E {pe:.0f}, over {config.FUND_MAX_PE_VS_SECTOR:g}x its sector's {median[sec]:.0f}")
+        if why:
+            pts = config.SCORE_FUND_PENALTY * len(why)
+            out[t] = (pts, [f"Fundamentals -{pts}: " + "; ".join(why) + ". On 10 years of data such dips "
+                            "lost more than 15% more often (10.4 vs 8.5 per 100 trades)."])
+    return out
+
+
 def compute_market_regime(index_return, pct_sectors_positive):
     """
     Derives a simple, transparent Risk-On/Risk-Off/Mixed call for the
@@ -526,6 +563,18 @@ def generate_shortlist(tickers=None, progress_callback=None):
         r["score"] = score
         r["reasons"] = reasons
         r["score_breakdown"] = breakdown
+
+    # --- Bad fundamentals: points off the Score (owner's rule, 18 Dec 2026) -----
+    # (looked up after the prices, not alongside: running both at once broke Yahoo's
+    # login token and most look-ups failed. ~12 s the first scan of the day, then cached.)
+    pen = fundamentals_penalty([(r["ticker"], r["sector"]) for r in results
+                                if r["ticker"] not in config.GOLD_SILVER_TICKERS])
+    for r in results:
+        pts, why = pen.get(r["ticker"], (0, []))
+        r["score_breakdown"] = {**r["score_breakdown"], "fundamentals": -pts}
+        if pts:
+            r["score"] = round(r["score"] - pts, 2)
+            r["reasons"] = list(r["reasons"]) + why
 
     df = pd.DataFrame(results)
 

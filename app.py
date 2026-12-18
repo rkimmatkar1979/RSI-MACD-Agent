@@ -683,7 +683,9 @@ def _warm_page_data(scan_key, tickers, top_ticker):
     if top_ticker:
         jobs += [lambda: fetch_data(top_ticker)]
         if top_ticker not in config.GOLD_SILVER_TICKERS:
-            jobs += [lambda: fundamentals.get_company_basics(top_ticker)]
+            import news
+            jobs += [lambda: fundamentals.get_company_basics(top_ticker),
+                     lambda: news.headlines(top_ticker), lambda: news.filings(top_ticker)]
 
     def run(job):
         try:
@@ -1738,6 +1740,10 @@ def _heads_up(signals):
             elif -RESULTS_JUST_OUT_DAYS <= days < 0:
                 flags.append(("📅 out", f"Quarterly results just came out ({rd:%d %b}) - the dip may be "
                                         "the market reacting to them."))
+        fund = next((x for x in (r.get("reasons") or []) if str(x).startswith("Fundamentals -")), None)
+        if fund:
+            flags.append((f"⚠️ −{-(r.get('score_breakdown') or {}).get('fundamentals', 0):.0f}",
+                          fund.split(". On 10 years")[0] + " - points taken off the Score."))
         band, remarks = bands.get(t.replace(".NS", ""), ("", "-"))
         if remarks not in ("", "-", "nan"):
             flags.append(("🛑 NSE", f"Under NSE surveillance ({remarks}) - extra trading restrictions."))
@@ -1967,6 +1973,8 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
     st.markdown(
         f"#### {sel_row['ticker']} ({sel_row['sector']}) — Score {sel_row['score']:.0f}/100"
     )
+    if _bd.get("fundamentals", 0) < 0:   # owner's bad-fundamentals rule (18 Dec 2026)
+        st.caption(f"⚠️ {-_bd['fundamentals']:.0f} points off the Score for bad fundamentals - see the reasons below.")
     if "v2_place" in _bd:   # Score v2 scan (config.SCORE_V2_ENABLED, score_v2.py)
         st.caption(f"Score v2: #{_bd['v2_place']} of today's {_bd['v2_pool']} dips by the trees + surprise "
                    f"model · old Score {_bd.get('score_v1', 0):.0f}/100")
@@ -2074,6 +2082,49 @@ def _render_stock_detail(sel_ticker, show_basics=True):
             "No AI write-up for this stock yet - only the top-ranked picks "
             "get a full Entry/Stop-Loss/Take-Profit analysis at scan time."
         )
+
+    if sel_ticker not in config.GOLD_SILVER_TICKERS:
+        _render_news(sel_ticker)
+
+
+def _md_text(text):
+    """Plain text safe inside Streamlit markdown (no stray links, bold or $...$ maths)."""
+    return re.sub(r"([\\`*_\[\]$<>#|])", r"\\\1", str(text))
+
+
+def _render_news(ticker):
+    """
+    "📰 News & company filings" for the selected stock (17 Dec 2026): the last 14 days of
+    headlines (Google News + Bing News, Yahoo when those are thin) and the company's own BSE
+    filings, routine paperwork left out (news.py). Information only - never part of the Score.
+    """
+    import news
+    st.markdown("#### 📰 News & company filings")
+    st.caption("Last 14 days. Information only: news never changes the Score (three tests on 5 years "
+               "of company filings found no way to pick better dips from it).")
+    with st.spinner("Fetching news..."):
+        heads, files = news.headlines(ticker), news.filings(ticker)
+    col_h, col_f = st.columns(2)
+    with col_h:
+        st.markdown("**Headlines**")
+        if heads:
+            st.markdown("\n".join(
+                f"- {h['date']:%d %b} · " + (f"[{_md_text(h['title'])}]({h['url']})" if h.get("url") else _md_text(h["title"]))
+                + (f" · *{_md_text(h['source'])}*" if h.get("source") else "")
+                for h in heads))
+        else:
+            st.caption("No headlines naming the company in the last 14 days.")
+    with col_f:
+        st.markdown("**Company filings to BSE**")
+        if files:
+            st.markdown("\n".join(
+                f"- {f['date']:%d %b} · **{_md_text(f['category'])}:** "
+                + (f"[{_md_text(f['title'])}]({f['url']})" if f.get("url") else _md_text(f["title"]))
+                for f in files))
+        elif news._bse_code(ticker):
+            st.caption("No company filings in the last 14 days (routine paperwork left out).")
+        else:
+            st.caption("Not listed on BSE, so no filings here; check NSE's announcements page.")
 
 
 with tab_shortlist:
@@ -2452,7 +2503,7 @@ with tab_shortlist:
             {"Ticker": r["ticker"], **(r["score_breakdown"] or {})}
             for _, r in signals_df.iterrows()
         ])
-        _breakdown_cols = [c for c in ("fib", "rsi", "macd", "swing", "sector") if c in _breakdown_df.columns]
+        _breakdown_cols = [c for c in ("fib", "rsi", "macd", "swing", "sector", "fundamentals") if c in _breakdown_df.columns]
         if _breakdown_cols and _breakdown_df[_breakdown_cols].fillna(0).to_numpy().any():
             st.markdown("### 📊 Score Breakdown by Component")
             if any("v2_place" in (b or {}) for b in signals_df["score_breakdown"]):
@@ -2469,13 +2520,14 @@ with tab_shortlist:
                 ("macd", "MACD", "#54A24B"),
                 ("swing", "Swing Potential", "#B279A2"),
                 ("sector", "Sector Trend", "#E45756"),
+                ("fundamentals", "Bad fundamentals (points off)", "#7F7F7F"),
             ):
                 breakdown_fig.add_trace(go.Bar(
                     y=_breakdown_df["Ticker"], x=_breakdown_df.get(col, 0),
                     name=label, orientation="h", marker_color=color,
                 ))
             breakdown_fig.update_layout(
-                barmode="stack",
+                barmode="relative",   # points off (bad fundamentals) drawn left of zero
                 height=max(220, 34 * len(_breakdown_df)),
                 margin=dict(l=10, r=10, t=10, b=10),
                 xaxis_title="Points",

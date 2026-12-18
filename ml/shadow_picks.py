@@ -132,6 +132,15 @@ def build_snapshot(tickers=None):
                      **{f"p_{k}": v for k, v in br.items()}})
     d = pd.DataFrame(rows)
     d = d[~d["ticker"].isin(config.GOLD_SILVER_TICKERS)].reset_index(drop=True)
+    # The Shortlist's bad-fundamentals points (18 Dec 2026), for the "live" list only; the ML
+    # blends and new rankings keep the plain score they were built on.
+    try:
+        from strategy import fundamentals_penalty
+        pen = fundamentals_penalty(list(zip(d["ticker"], d["sector"])))
+    except Exception as e:
+        print(f"[shadow_picks] fundamentals points skipped: {e}")
+        pen = {}
+    d["live_shortlist"] = d["live"] - d["ticker"].map(lambda t: pen.get(t, (0, []))[0])
     hs = d["macd_hist_scale"].replace(0, np.nan)
     d["rsi_chg"] = d["rsi"] - d["rsi_p1"]
     d["macd_fresh"] = 1 - d["macd_bullish_crossover_bars_ago"].astype(float).fillna(10).clip(0, 10) / 10
@@ -218,7 +227,7 @@ def pick_variants(d, return_ranked=False):
     # "live" mirrors the Shortlist, including its per-sector cap, the skip of
     # recent listings (both from 14 Dec 2026). The under-Rs 100 price rule is applied to the
     # scan list itself in build_snapshot (16 Dec 2026).
-    lv = d.assign(shadow_score=d["live"]).sort_values("shadow_score", ascending=False, kind="stable")
+    lv = d.assign(shadow_score=d.get("live_shortlist", d["live"])).sort_values("shadow_score", ascending=False, kind="stable")
     if config.SHORTLIST_SKIP_LISTED_UNDER_DAYS:
         import listing
         lv = lv[~lv["ticker"].isin(listing.recently_listed(lv["ticker"].tolist(), config.SHORTLIST_SKIP_LISTED_UNDER_DAYS))]

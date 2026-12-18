@@ -170,6 +170,7 @@ def _fetch_screener_page(ticker: str) -> dict:
             result = {"shareholding": None, "cashflow": None, "ratios": _parse_top_ratios(soup),
                       "about": _parse_about(soup), "debt_to_equity": None, "is_bank": False}
             result["debt_to_equity"], result["is_bank"] = _latest_debt_to_equity(soup.find("section", id="balance-sheet"))
+            result["margin_ttm"] = _screener_margin(soup.find("section", id="quarters"))
             for section in soup.find_all("section"):
                 h2 = section.find("h2")
                 if not h2:
@@ -276,30 +277,80 @@ def ratios_for(tickers) -> dict:
     return out
 
 
+def _yahoo_part(what: str, ticker: str):
+    """One Yahoo look-up; raises when Yahoo gives nothing, so the cache never keeps a blank."""
+    t = yf.Ticker(ticker)
+    out = {"info": lambda: t.info, "q_pl": lambda: t.quarterly_income_stmt, "cf": lambda: t.cashflow}[what]()
+    if out is None or len(out) == 0 or (what == "info" and len(out) < 5):
+        raise _NoRatios(f"Yahoo {what} empty for {ticker}")
+    return out
+
+
 @st.cache_data(ttl=604800, show_spinner=False)
+def _yahoo_part_cached(what: str, ticker: str):
+    return _yahoo_part(what, ticker)
+
+
 def _yahoo_basics(ticker: str):
-    """Yahoo part of the company basics (info, quarterly P&L, annual cash flow), fetched in parallel."""
-    def _fetch_info():
-        try:
-            return yf.Ticker(ticker).info or {}
-        except Exception:
-            return {}
-
-    def _fetch_q_pl():
-        try:
-            return yf.Ticker(ticker).quarterly_income_stmt
-        except Exception:
-            return pd.DataFrame()
-
-    def _fetch_annual_cf():
-        try:
-            return yf.Ticker(ticker).cashflow
-        except Exception:
-            return pd.DataFrame()
+    """
+    Yahoo part of the company basics (info, quarterly P&L, annual cash flow), fetched in parallel.
+    Each part is cached a week only when Yahoo answered; a blank answer (Yahoo's frequent
+    "Invalid Crumb" error) is tried once more and otherwise shown as missing for this view only.
+    Until 18 Dec 2026 a blank was cached for a week, which left P/B, EPS and Profit Margin
+    empty for many stocks.
+    """
+    def one(what, empty):
+        for attempt in range(2):
+            try:
+                return _yahoo_part_cached(what, ticker)
+            except Exception:
+                if attempt == 0:
+                    import time
+                    time.sleep(1)
+        print(f"[fundamentals] Yahoo {what} unavailable for {ticker}")
+        return empty
 
     with ThreadPoolExecutor(max_workers=3) as ex:
-        f_info, f_qpl, f_cf = ex.submit(_fetch_info), ex.submit(_fetch_q_pl), ex.submit(_fetch_annual_cf)
+        f_info = ex.submit(one, "info", {})
+        f_qpl = ex.submit(one, "q_pl", pd.DataFrame())
+        f_cf = ex.submit(one, "cf", pd.DataFrame())
         return f_info.result(), f_qpl.result(), f_cf.result()
+
+
+def _ttm_margin(q_pl):
+    """Net profit / revenue over the last 4 quarters from Yahoo's quarterly P&L (None if missing or stale)."""
+    try:
+        rev_row = next(r for r in ("Total Revenue", "Operating Revenue") if r in q_pl.index)
+        cols = list(q_pl.columns[:4])
+        if len(cols) < 4 or (pd.Timestamp.now() - pd.Timestamp(cols[0])).days > 200:
+            return None
+        rev = pd.to_numeric(q_pl.loc[rev_row, cols], errors="coerce")
+        net = pd.to_numeric(q_pl.loc["Net Income", cols], errors="coerce")
+        if rev.notna().all() and net.notna().all() and rev.sum() > 0:
+            return float(net.sum() / rev.sum())
+    except Exception:
+        pass
+    return None
+
+
+def _screener_margin(section):
+    """Net profit / sales over the last 4 quarters from screener.in's "Quarterly Results" table."""
+    table = section.find("table") if section else None
+    if not table:
+        return None
+    rows = {}
+    for row in table.find_all("tr")[1:]:
+        cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
+        if cells:
+            rows[cells[0].rstrip("+").strip()] = [_num(c) for c in cells[1:]]
+    sales = rows.get("Sales") or rows.get("Revenue")
+    net = rows.get("Net Profit")
+    if not sales or not net or len(sales) < 4 or len(net) < 4:
+        return None
+    s, n = sales[-4:], net[-4:]
+    if any(v is None for v in s + n) or sum(s) <= 0:
+        return None
+    return sum(n) / sum(s)
 
 
 def _short_description(text, max_chars=420):
@@ -345,6 +396,15 @@ def get_company_basics(ticker: str):
             info["marketCap"] = ratios["Market Cap"] * 1e7           # screener: Rs crore
         if info.get("dividendYield") is None and ratios.get("Dividend Yield") is not None:
             info["dividendYield"] = ratios["Dividend Yield"]
+        # P/B, EPS and profit margin had no backup (18 Dec 2026): work them out from screener.in's
+        # price, book value and P/E, and from the last 4 quarters' profit and revenue.
+        price = ratios.get("Current Price") or info.get("currentPrice") or info.get("regularMarketPrice")
+        if info.get("priceToBook") is None and price and ratios.get("Book Value"):
+            info["priceToBook"] = price / ratios["Book Value"]
+        if info.get("trailingEps") is None and price and ratios.get("Stock P/E"):
+            info["trailingEps"] = price / ratios["Stock P/E"]
+        if info.get("profitMargins") is None:
+            info["profitMargins"] = screener.get("margin_ttm") or _ttm_margin(q_pl)
         # Debt-to-equity as a plain multiple: latest balance sheet on screener.in, else Yahoo's
         # figure (which Yahoo gives x100, e.g. 45.2 for 0.45).
         de = screener.get("debt_to_equity")

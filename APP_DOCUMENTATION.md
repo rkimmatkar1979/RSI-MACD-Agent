@@ -784,7 +784,7 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ta_engine.py` | Downloads prices and calculates indicators (`analyze_ticker`, `calculate_rsi`, `calculate_macd`, `calculate_fibonacci_levels`, `median_up_swing_pct` and others) |
 | `strategy.py` | `score_setup` (the score), `generate_shortlist` (top 15 + Gold/Silver), `compute_market_regime` (Risk-On/Off) |
 | `ai_analyst.py` | Builds the LLM prompt and gets the entry/stop-loss/target write-ups |
-| `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding. `scan_ratios` / `ratios_for`: P/E, debt and profit for the bad-fundamentals points (`strategy.fundamentals_penalty`) |
+| `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding. `scan_ratios` / `ratios_for`: P/E, debt and profit for the bad-fundamentals points (`strategy.fundamentals_penalty`). Yahoo parts are cached a week only when Yahoo answered (until 18 Dec 2026 a blank answer was kept a week, leaving P/B, EPS and Profit Margin empty); P/B, EPS and Profit Margin fall back to screener.in's price, book value, P/E and last 4 quarters |
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
 | `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |

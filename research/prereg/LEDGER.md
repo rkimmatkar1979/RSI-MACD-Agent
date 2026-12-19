@@ -25,5 +25,12 @@ yield, favour midcap, favour private over PSU, cash-rich, March 2×). Counting e
 |---|---|---|---|---|---|
 | – | 19 Dec 2026 | Phase 0 audit (data gaps, look-ahead checks) | – | info only, see research/reports/phase0_audit.md | no |
 | – | 19 Dec 2026 | Phase 1 harness reproduces baselines (₹10,834 / ₹18,470) | – | info only, exact match | no |
+| – | 19 Dec 2026 | Phase 2 data fixes, baselines re-measured | phase2_data_fixes.yaml | pending | no |
+| – | 19 Dec 2026 | Phase 3 Nifty 500 holdout (validation of trees + surprise) | phase3_holdout_nifty500.yaml | pending | no |
+| – | 19 Dec 2026 | Phase 4 verdict-rule power check | phase4_verdict_power.yaml | pending | no |
+| 53 | 19 Dec 2026 | Phase 5 policy c: trees top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | pending | yes |
+| 54 | 19 Dec 2026 | Phase 5 policy d: Shortlist top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | pending | yes |
+| 55 | 19 Dec 2026 | Phase 6a week-quality sizing 0.5/1/2x | phase6_week_quality_and_parts.yaml | pending | yes |
+| 56 | 19 Dec 2026 | Phase 6b rank by expected ₹ from outcome in parts | phase6_week_quality_and_parts.yaml | pending | yes |
 
-**Running count: 52**
+**Running count: 56**

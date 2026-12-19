@@ -24,5 +24,6 @@ yield, favour midcap, favour private over PSU, cash-rich, March 2×). Counting e
 | # | Date | Name | Prereg file | Result | Counted |
 |---|---|---|---|---|---|
 | – | 19 Dec 2026 | Phase 0 audit (data gaps, look-ahead checks) | – | info only, see research/reports/phase0_audit.md | no |
+| – | 19 Dec 2026 | Phase 1 harness reproduces baselines (₹10,834 / ₹18,470) | – | info only, exact match | no |
 
 **Running count: 52**

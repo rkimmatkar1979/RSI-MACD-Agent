@@ -1,0 +1,27 @@
+name: phase2_data_fixes
+date: 2026-12-19
+kind: re-measurement after data fixes (not a new ranking idea; not counted in the ledger)
+question: How much do the December baselines change once the known data problems are fixed and the exit is +8.5%?
+
+fixes:
+  target: sell at +8.5% (was +8%) in every result column; training target clipped at +8.5%
+  sectors: 117 past stocks get real sectors (research/pipeline/sectors.py) instead of "Other"
+  missing_companies: the 27 members with no Yahoo prices are rebuilt from NSE bhavcopy, split/bonus adjusted
+  results_dates: research/pipeline/events.py (no-time Yahoo entries count from the next session; BSE time if later)
+  training_gap: 110 calendar days (was 100)
+
+runs:
+  R_old:  old sectors, Yahoo prices, old results dates   (must equal the December table at +8%)
+  R_sect: new sectors only
+  R_new:  all fixes (sectors, 27 companies, results dates)
+
+report (research/harness.py, 2018 - Sep 2026, top 15 per test date):
+  - live score (score >= 20) and trees + surprise, for:
+      A  R_old  +8%,   gap 100   (December baseline, must be 10,834 / 18,470)
+      B  R_old  +8.5%, gap 100   (target change only)
+      C  R_sect +8.5%, gap 100   (+ sectors)
+      D  R_new  +8.5%, gap 110   (all fixes) -> the new standard baseline for Phases 3-6
+  - Yahoo vs NSE closes for every stock: days where daily returns differ by more than 2%
+  - dividend effect: D's picks re-scored on NSE prices (split/bonus adjusted, no dividend adjustment)
+
+decision_rule: none. D becomes the baseline. No ranking is adopted or rejected here.

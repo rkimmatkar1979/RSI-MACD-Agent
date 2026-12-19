@@ -2,7 +2,7 @@
 
 Keeps EQ / BE / BZ rows for every symbol: open, high, low, close, previous close (adjusted by NSE for
 splits / bonuses on the ex-date), volume, ISIN. One file per month in <DATA>/bhav/YYYY-MM.pkl, so a
-stopped run resumes where it left off. Polite: 3 threads, retries with back-off, 404 = holiday.
+stopped run resumes where it left off. Polite: one connection, retries with back-off, 404 = holiday.
 
     python -m research.data_tools.nse_bhavcopy 2014-06-01 2026-12-18
 """
@@ -11,7 +11,6 @@ import os
 import sys
 import time
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import requests
@@ -25,14 +24,20 @@ SERIES = {"EQ", "BE", "BZ"}
 OUT = data("bhav")
 
 
+_S = requests.Session()
+_S.headers.update(H)
+
+
 def _get(url, tries=4):
     for k in range(tries):
         try:
-            r = requests.get(url, headers=H, timeout=40)
+            r = _S.get(url, timeout=40)
             if r.status_code == 200 and len(r.content) > 1000:
                 return r.content
             if r.status_code == 404:
                 return None
+            if r.status_code == 403:
+                return "FAIL"           # refused: try the next address, don't hammer this one
         except requests.RequestException:
             pass
         time.sleep(2 * (k + 1))
@@ -43,8 +48,8 @@ def _urls(d):
     if d < NEW_FORMAT_FROM:
         mon = d.strftime("%b").upper()
         name = f"cm{d:%d}{mon}{d:%Y}bhav.csv.zip"
-        return [f"https://archives.nseindia.com/content/historical/EQUITIES/{d:%Y}/{mon}/{name}",
-                f"https://nsearchives.nseindia.com/content/historical/EQUITIES/{d:%Y}/{mon}/{name}"]
+        return [f"https://nsearchives.nseindia.com/content/historical/EQUITIES/{d:%Y}/{mon}/{name}",
+                f"https://archives.nseindia.com/content/historical/EQUITIES/{d:%Y}/{mon}/{name}"]
     return [f"https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"]
 
 
@@ -52,7 +57,7 @@ def one_day(d):
     raw = None
     for u in _urls(d):
         raw = _get(u)
-        if raw not in (None, "FAIL"):
+        if raw is None or raw != "FAIL":
             break
     if raw is None:
         return d, "holiday", None
@@ -86,8 +91,7 @@ def main(start, end):
         if os.path.exists(path):
             continue
         md = [d for d in days if d.year == y and d.month == m]
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            res = list(ex.map(one_day, md))
+        res = [one_day(d) for d in md]   # one kept-alive connection: parallel requests get throttled
         bad = [d for d, s, _ in res if s == "fail"]
         if bad:
             fails += bad

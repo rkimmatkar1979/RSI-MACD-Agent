@@ -7,6 +7,7 @@ Run with:  streamlit run app.py
 import glob
 import html
 import io
+import json
 import os
 import re
 import time
@@ -629,20 +630,40 @@ if latest is None:
 NSE_BANDS_URL = "https://nsearchives.nseindia.com/content/equities/sec_list.csv"
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=3 * 3600, show_spinner=False)
 def _load_results_dates(tickers):
-    """{ticker: next results date or None} from Yahoo's company calendar - cached 12h."""
+    """
+    {ticker: {"next": date|None, "next_src": "BSE"|"Yahoo"|None, "last": date|None}} - cached 3 h.
+    Since 18 Dec 2026 the dates come from the company's own results board-meeting notices on BSE
+    (exact); Yahoo's calendar (an estimate, missing for some companies) only fills gaps.
+    """
     from concurrent.futures import ThreadPoolExecutor
     import yfinance as yf
+    import news
+
+    today = pd.Timestamp.now(tz=config.MARKET_TIMEZONE).date()
+    upcoming = news.bse_upcoming_results()
 
     def one(t):
-        try:
-            dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
-            return t, (pd.Timestamp(min(dates)).date() if dates else None)
-        except Exception:
-            return t, None
+        bse = set(news.bse_results_meetings(t))
+        if t in upcoming:
+            bse.add(upcoming[t])
+        nxt = min((d for d in bse if d >= today), default=None)
+        last = max((d for d in bse if d < today), default=None)
+        src = "BSE" if nxt else None
+        if nxt is None or last is None:
+            try:
+                dates = (yf.Ticker(t).calendar or {}).get("Earnings Date") or []
+                yd = pd.Timestamp(min(dates)).date() if dates else None
+            except Exception:
+                yd = None
+            if yd is not None and yd >= today and nxt is None:
+                nxt, src = yd, "Yahoo"
+            elif yd is not None and yd < today and last is None:
+                last = yd
+        return t, {"next": nxt, "next_src": src, "last": last}
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
         return dict(ex.map(one, tickers))
 
 
@@ -768,6 +789,7 @@ if not _context_sector_trends.empty:
 selected_rows = []
 
 TAB_SHORTLIST = "📋 Shortlist"
+TAB_TRADES = "💼 My Trades"
 TAB_MF = "💰 Mutual Funds"
 TAB_CUSTOM = "🎯 Custom Analysis"
 TAB_ML = "🤖 ML Predictions"
@@ -775,7 +797,7 @@ TAB_PORTFOLIO = "🧭 Portfolio Analyzer"
 TAB_ANALYTICS = "📊 Analytics"
 TAB_ADMIN = "👑 Admin"
 _TAB_CONTAINER_KEYS = {
-    TAB_SHORTLIST: "shortlist", TAB_MF: "mf",
+    TAB_SHORTLIST: "shortlist", TAB_TRADES: "trades", TAB_MF: "mf",
     TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_PORTFOLIO: "portfolio", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
 }
 
@@ -788,7 +810,7 @@ ANALYTICS_TAB_ENABLED = False
 # any deployed/production build until the model is actually validated.
 ML_PREDICTIONS_TAB_ENABLED = True
 
-tab_names = [TAB_SHORTLIST, TAB_MF]
+tab_names = [TAB_SHORTLIST, TAB_TRADES, TAB_MF]
 if can_use_admin_tools:
     tab_names.append(TAB_CUSTOM)
     if ML_PREDICTIONS_TAB_ENABLED:
@@ -845,6 +867,7 @@ st.markdown(
 )
 
 tab_shortlist = st.container(key="tab_shortlist")
+tab_trades = st.container(key="tab_trades")
 tab_mf = st.container(key="tab_mf")
 tab_portfolio = st.container(key="tab_portfolio")
 tab_custom = st.container(key="tab_custom") if can_use_admin_tools else None
@@ -1239,15 +1262,35 @@ def _render_health_bar(scan_date, scan_ts, ml):
     line = (f"Last scan: {scan_ts or scan_date}  |  Loaded: "
             f"{loaded if loaded is not None else '—'}/{total} stocks  |  ML-2: {ml_txt}")
     low_load = loaded is not None and loaded < total - 5
-    if low_load or ml["status"] == "failed":
+    di = meta.get("data_issues") or {}
+    n_stale, n_jump = len(di.get("stale") or {}), len(di.get("jumps") or {})
+    if di:
+        line += f"  |  Prices up to {di.get('latest') or '—'}"
+        line += (f": {n_stale} old" if n_stale else ": all current") + (f", {n_jump} odd jump" + ("s" if n_jump > 1 else "") if n_jump else "")
+    many_stale = n_stale > 5
+    if low_load or ml["status"] == "failed" or many_stale:
         why = []
         if low_load:
             why.append(f"{total - loaded} stocks didn't load - the shortlist may be missing some")
+        if many_stale:
+            why.append(f"{n_stale} stocks have an older price than the rest (e.g. "
+                       f"{', '.join(t.replace('.NS', '') for t in list(di['stale'])[:5])}) - Yahoo may be behind")
         if ml["status"] == "failed":
             why.append("ML-2 didn't finish for this scan" + (f" ({ml['message']})" if ml["message"] else ""))
         st.warning(f"⚠️ {line}  \n" + "; ".join(why) + ".")
     else:
         st.caption(f"🩺 {line}")
+    if n_stale or n_jump or di.get("failed"):
+        with st.expander("🔎 Data check details", expanded=False):
+            if n_stale:
+                st.markdown("**Older price than the rest:** " + ", ".join(
+                    f"{t.replace('.NS', '')} ({d})" for t, d in di["stale"].items()))
+            if n_jump:
+                st.markdown("**Moved more than 20% on the last day (check the price):** " + ", ".join(
+                    f"{t.replace('.NS', '')} ({m * 100:+.0f}%)" for t, m in di["jumps"].items()))
+            if di.get("failed"):
+                st.markdown("**Didn't load:** " + ", ".join(t.replace(".NS", "") for t in di["failed"]))
+            st.caption("Checked after every scan; information only. These stocks are still scored normally.")
 
 
 _TRACKED_LISTS = {
@@ -1717,7 +1760,7 @@ def _render_chart_analysis(sel_row, tp_price=None, sl_price=None):
 RESULTS_WARN_DAYS = 7       # flag quarterly results due within this many days
 RESULTS_JUST_OUT_DAYS = 2   # ...or announced this recently
 SECTOR_CROWD_MIN = 4        # note when this many shortlisted stocks share a sector
-def _heads_up(signals):
+def _heads_up(signals, data_issues=None):
     """
     {ticker: [(short_tag, full_sentence), ...]} - results due soon, NSE
     surveillance / tight price limit, or a stock that hit its price limit
@@ -1730,16 +1773,29 @@ def _heads_up(signals):
     out = {}
     for _, r in signals.iterrows():
         t, flags = r["ticker"], []
-        rd = results.get(t)
-        if rd is not None:
-            days = (rd - today).days
-            if 0 <= days <= RESULTS_WARN_DAYS:
-                when = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
-                flags.append((f"📅 {days}d", f"Quarterly results {when} ({rd:%d %b}) - the price can jump "
-                                             "either way on the day."))
-            elif -RESULTS_JUST_OUT_DAYS <= days < 0:
-                flags.append(("📅 out", f"Quarterly results just came out ({rd:%d %b}) - the dip may be "
-                                        "the market reacting to them."))
+        rd = results.get(t) or {}
+        nxt, last = rd.get("next"), rd.get("last")
+        if nxt is not None and (nxt - today).days <= RESULTS_WARN_DAYS:
+            days = (nxt - today).days
+            when = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
+            src = ("board meeting announced to BSE" if rd.get("next_src") == "BSE"
+                   else "Yahoo's estimate - the company hasn't announced the date yet")
+            flags.append((f"📅 {days}d", f"Quarterly results {when} ({nxt:%d %b}, {src}) - the price can "
+                                         "jump either way on the day."))
+        elif last is not None and (today - last).days <= RESULTS_JUST_OUT_DAYS:
+            flags.append(("📅 out", f"Quarterly results just came out ({last:%d %b}) - the dip may be "
+                                    "the market reacting to them."))
+        # Data check (18 Dec 2026): this stock's newest price is older than the other stocks', or
+        # its last day's move was implausibly big - check the price on your broker before buying.
+        di = data_issues or {}
+        if t in (di.get("stale") or {}):
+            flags.append(("⚠️ old price", f"Its newest price is from {di['stale'][t]}, older than the other "
+                                          f"stocks' ({di.get('latest')}): Yahoo may have missed the last session. "
+                                          "Check the price on your broker before buying."))
+        if t in (di.get("jumps") or {}):
+            flags.append(("⚠️ check price", f"Moved {di['jumps'][t] * 100:+.0f}% on the last day, more than NSE's "
+                                            "usual 20% daily limit: possibly a data error (or a big event). Check the "
+                                            "price on your broker before buying."))
         fund = next((x for x in (r.get("reasons") or []) if str(x).startswith("Fundamentals -")), None)
         if fund:
             flags.append((f"⚠️ −{-(r.get('score_breakdown') or {}).get('fundamentals', 0):.0f}",
@@ -1820,6 +1876,46 @@ def _drop_reasons_for(scan_key, signals):
             "sector_trend_pct": float(r.get("sector_trend_pct") or 0) * 100,
         })
     return _drop_reasons_job(scan_key, json.dumps(stocks, sort_keys=True))
+
+
+@st.cache_data(show_spinner=False)
+def _load_expectations():
+    """expectations.json: how past Shortlist picks turned out (10-year backtest, 19 Dec 2026)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "expectations.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _render_expectation(scan_date):
+    """
+    "What to expect" for a pick (19 Dec 2026), from how past Shortlist picks did in the same kind of
+    market (weak week = under 40% of stocks above their 200-day average, else normal). Not by Score:
+    in the 10-year test a higher Score didn't mean a better outcome, the market state did.
+    """
+    exp = _load_expectations()
+    if not exp:
+        return
+    ms = _load_market_state() or {}
+    weak = None
+    try:
+        from ml.shadow_picks import WEAK_BREADTH
+        if ms.get("breadth200") is not None and (pd.Timestamp(str(scan_date)) - pd.Timestamp(ms["scan_date"])).days <= 7:
+            weak = ms["breadth200"] < WEAK_BREADTH
+    except Exception:
+        weak = None
+    s = exp["weak" if weak else "normal" if weak is not None else "all"]
+    kind = ("a **weak-market week** like this one" if weak else "a **normal week** like this one" if weak is not None
+            else "all weeks")
+    reach, never = round(s["hit"] * 100), round((1 - s["hit"]) * 100)
+    st.info(
+        f"🧭 **What to expect** - past Shortlist picks bought in {kind} (10 years, 2016 – 2026): "
+        f"**{reach} of 100 reached +8.5%**, half of those within **{s['median_days']} trading days**; "
+        f"**{never} of 100 hadn't by the 3-month review** (they were down {abs(s['avg_loss_if_missed']) * 100:.0f}% "
+        f"on average then), and **{s['deep'] * 100:.0f} of 100 fell more than 15%**. "
+        "So a slow stock is normal for this plan; the 3-month review is part of it."
+    )
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -2011,6 +2107,8 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
         ("GTT Sell Target (+8.5%)", f"₹{_close * GTT_TARGET_MULT:,.2f}", None),
         ("63-Day Review Date", _review, f"scan date + {REVIEW_AFTER_DAYS} days"),
     ])
+    if sel_ticker not in config.GOLD_SILVER_TICKERS:
+        _render_expectation(scan_date)
     _stat_tiles([
         ("Nearest Fib", f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}", None),
         ("52W High", f"₹{sel_row['week52_high']:,.2f}", f"{sel_row['pct_from_52w_high'] * 100:.1f}% below"),
@@ -2230,7 +2328,7 @@ with tab_shortlist:
             display_df.insert(display_df.columns.get_loc("Price") + 1, "+8.5% Target",
                               (display_df["Price"] * GTT_TARGET_MULT).round(2))
             # Heads-up: results due, NSE surveillance / price limits (info only).
-            _flags = _heads_up(signals_df)
+            _flags = _heads_up(signals_df, (db_handler.get_scan_meta(scan_date) or {}).get("data_issues"))
             display_df.insert(display_df.columns.get_loc("Ticker") + 1, "Heads-up",
                               display_df["Ticker"].map(lambda t: " ".join(tag for tag, _ in _flags.get(t, []))))
             _prefetch_company_basics(str(scan_date), tuple(signals_df["ticker"]))
@@ -2950,6 +3048,11 @@ def _mf_categories_for(cats):
 
 
 PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressive": "🚀 Aggressive"}
+
+if active_tab == TAB_TRADES:
+    with tab_trades:
+        import my_trades
+        my_trades.render(user_email, signals_df, scan_date)
 
 if active_tab == TAB_PORTFOLIO:
     with tab_portfolio:

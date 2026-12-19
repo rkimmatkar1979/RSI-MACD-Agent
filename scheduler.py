@@ -73,7 +73,7 @@ def _run_pipeline_locked(tickers, progress_callback, background=True):
     scan_date = db_handler.save_scan_results(
         shortlist, ai_commentary, universe_size=len(tickers),
         sector_trend_df=sector_trend_df, sector_outlook=sector_outlook,
-        loaded_count=loaded_count,
+        loaded_count=loaded_count, data_issues=shortlist.attrs.get("data_issues"),
     )
 
     # Fire-and-forget: logs/resolves the experimental ML model's paper-trade

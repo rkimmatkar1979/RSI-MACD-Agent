@@ -583,6 +583,9 @@ def analyze_ticker(ticker):
             "prev_session_date": prev_session_date,
             "prev_session_open": prev_session_open,
             "prev_session_close": prev_session_close,
+            # data check (18 Dec 2026): the newest price's date and the last day's move
+            "last_bar_date": df.index[-1].strftime("%Y-%m-%d"),
+            "last_move_pct": (float(df["Close"].iloc[-1] / df["Close"].iloc[-2] - 1) if len(df) >= 2 else None),
             "fib_levels": levels,
         }
     except Exception as e:

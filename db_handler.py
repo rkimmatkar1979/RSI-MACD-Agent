@@ -248,6 +248,23 @@ def init_db():
                     updated_at TEXT NOT NULL
                 )
             """)
+            # My Trades tab (19 Dec 2026): stocks the user actually bought, to track them to the
+            # fixed +8.5% exit. sell_* stay NULL while the trade is open. Not in the public backup
+            # (holds user emails).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS my_trades (
+                    id TEXT PRIMARY KEY,
+                    user_email TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    buy_date TEXT NOT NULL,
+                    buy_price REAL NOT NULL,
+                    qty REAL NOT NULL,
+                    sell_date TEXT,
+                    sell_price REAL,
+                    note TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
             # Mutual Funds / Portfolio Analyzer tabs: the last downloaded
             # table for each fund category (JSON), so the tabs open
             # instantly. fetched_at = Unix time of the download.
@@ -400,6 +417,10 @@ def init_db():
             # the Shortlist health bar). NULL on scans saved before this.
             if "loaded_count" not in existing_scan_cols:
                 conn.execute("ALTER TABLE scans ADD COLUMN loaded_count INTEGER")
+            # Migration (18 Dec 2026): the scan's data check (stale prices, odd jumps, failed
+            # stocks) as JSON, for the health bar. NULL on older scans.
+            if "data_issues" not in existing_scan_cols:
+                conn.execute("ALTER TABLE scans ADD COLUMN data_issues TEXT")
 
             # Migration: add status to a table created by an older version.
             existing_user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(authorized_users)")}
@@ -476,7 +497,7 @@ def _run_atomic(conn, stmts):
 
 
 def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_df=None, sector_outlook=None,
-                      loaded_count=None):
+                      loaded_count=None, data_issues=None):
     """
     Persists a scan's shortlist + AI commentary + sector trend/outlook under
     today's date.
@@ -509,11 +530,12 @@ def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_d
             """
             INSERT OR REPLACE INTO scans
                 (scan_date, scan_timestamp, ai_commentary, universe_size, shortlist_size, sector_outlook,
-                 loaded_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                 loaded_count, data_issues)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (scan_date, scan_timestamp, ai_commentary, universe_size, len(shortlist_df), sector_outlook,
-             None if loaded_count is None else int(loaded_count)),
+             None if loaded_count is None else int(loaded_count),
+             None if data_issues is None else json.dumps(data_issues)),
         ),
     ]
 
@@ -986,6 +1008,49 @@ def save_mf_portfolio(user_email, data):
     return now
 
 
+MY_TRADES_COLUMNS = ["id", "ticker", "buy_date", "buy_price", "qty", "sell_date", "sell_price", "note", "created_at"]
+
+
+def get_my_trades(user_email):
+    """This user's trades (open and sold), oldest buy first, as a DataFrame (MY_TRADES_COLUMNS)."""
+    try:
+        with get_connection() as conn:
+            rows = conn.execute(
+                "SELECT " + ", ".join(MY_TRADES_COLUMNS) + " FROM my_trades WHERE user_email = ? "
+                "ORDER BY buy_date ASC, created_at ASC", (user_email,)).fetchall()
+        return pd.DataFrame([dict(r) for r in rows], columns=MY_TRADES_COLUMNS)
+    except _DB_ERRORS as e:
+        print(f"[db_handler] Failed to load trades for {user_email}: {e}")
+        return pd.DataFrame(columns=MY_TRADES_COLUMNS)
+
+
+def add_my_trade(user_email, ticker, buy_date, buy_price, qty, note=""):
+    """Records a buy. Returns its id; raises on DB failure."""
+    import uuid
+    trade_id = uuid.uuid4().hex
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO my_trades (id, user_email, ticker, buy_date, buy_price, qty, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (trade_id, user_email, ticker, str(buy_date), float(buy_price), float(qty), note or "",
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    return trade_id
+
+
+def sell_my_trade(user_email, trade_id, sell_date, sell_price):
+    """Marks a trade sold (or, with sell_date None, open again). Raises on DB failure."""
+    with get_connection() as conn:
+        conn.execute("UPDATE my_trades SET sell_date = ?, sell_price = ? WHERE id = ? AND user_email = ?",
+                     (None if sell_date is None else str(sell_date),
+                      None if sell_price is None else float(sell_price), trade_id, user_email))
+
+
+def delete_my_trade(user_email, trade_id):
+    """Removes a trade entered by mistake. Raises on DB failure."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM my_trades WHERE id = ? AND user_email = ?", (trade_id, user_email))
+
+
 def save_custom_analysis(tickers, signals_df, ai_commentary):
     """Persists a custom analysis run. Keeps the most recent SCAN_HISTORY_RETENTION_DAYS entries."""
     run_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1364,7 +1429,12 @@ def get_scan_meta(scan_date):
         if row is None:
             return {}
         row = dict(row)
-        return {k: row.get(k) for k in ("scan_timestamp", "universe_size", "loaded_count")}
+        out = {k: row.get(k) for k in ("scan_timestamp", "universe_size", "loaded_count")}
+        try:
+            out["data_issues"] = json.loads(row["data_issues"]) if row.get("data_issues") else None
+        except (TypeError, ValueError):
+            out["data_issues"] = None
+        return out
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to fetch scan meta for {scan_date}: {e}")
         return {}

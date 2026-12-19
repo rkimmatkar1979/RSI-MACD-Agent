@@ -376,6 +376,23 @@ def score_setup(analysis, sector_trend_pct):
 SECTOR_TREND_COLUMNS = ["sector", "trend_week_pct", "trend_month_pct"]
 
 
+def price_data_issues(results, failed=()):
+    """
+    Data check after a scan (18 Dec 2026). Returns {"latest": newest price date, "stale": {ticker:
+    its price date} for stocks whose newest price is older than the others' (Yahoo missed a day or
+    stopped updating, e.g. after a corporate action), "jumps": {ticker: last day's move} for moves
+    over DATA_JUMP_PCT (NSE limits most stocks to 20% a day, so these are worth checking), "failed":
+    stocks that didn't load}. Information only.
+    """
+    dates = [a.get("last_bar_date") for a in results if a.get("last_bar_date")]
+    latest = max(dates) if dates else None
+    stale = {a["ticker"]: a["last_bar_date"] for a in results
+             if latest and a.get("last_bar_date") and a["last_bar_date"] < latest}
+    jumps = {a["ticker"]: round(a["last_move_pct"], 4) for a in results
+             if a.get("last_move_pct") is not None and abs(a["last_move_pct"]) > config.DATA_JUMP_PCT}
+    return {"latest": latest, "stale": stale, "jumps": jumps, "failed": sorted(failed)}
+
+
 def fundamentals_penalty(stocks, ratios=None):
     """
     Owner's rule (18 Dec 2026): config.SCORE_FUND_PENALTY points off for each bad fundamental -
@@ -495,6 +512,7 @@ def generate_shortlist(tickers=None, progress_callback=None):
         tickers = list(config.SCAN_CANDIDATES)
 
     results = []
+    failed = []
     total = len(tickers)
     completed = 0
 
@@ -513,6 +531,8 @@ def generate_shortlist(tickers=None, progress_callback=None):
 
             if analysis is not None:
                 results.append(analysis)
+            else:
+                failed.append(ticker)
 
             if progress_callback:
                 progress_callback(completed, total, ticker)
@@ -623,5 +643,6 @@ def generate_shortlist(tickers=None, progress_callback=None):
     shortlist_df = shortlist_df[SHORTLIST_COLUMNS]
     # Display-only: how many tickers actually loaded (Shortlist health bar).
     shortlist_df.attrs["loaded_count"] = len(results)
+    shortlist_df.attrs["data_issues"] = price_data_issues(results, failed)
     shortlist_df.attrs["score_version"] = score_version
     return shortlist_df, sector_trend_df

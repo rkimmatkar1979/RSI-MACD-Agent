@@ -1,9 +1,12 @@
 """Daily prices from NSE's own bhavcopy files, adjusted for splits and bonuses.
 
-On the day a split or bonus takes effect, NSE's "previous close" column is already adjusted. So when
-yesterday's close and today's previous close disagree by more than 2%, the ratio is the adjustment, and
-every earlier price is multiplied by it. Ordinary dividends are below that and are not adjusted (Yahoo's
-prices are also adjusted for dividends; NSE's here are not, so a trade's result is what you'd really see).
+NSE's "previous close" column is usually NOT adjusted on the day a split or bonus takes effect (checked:
+Tata Steel 1:10 on 28 Jul 2022, Nykaa bonus 5:1 on 10 Nov 2022). So a split is found from the price itself:
+an overnight move (open vs yesterday's close) within 6% of a standard ratio (1/10, 1/6, 1/5, 1/4, 1/3, 0.4, 1/2,
+0.6, 2/3, 3/4, or 2, 5, 10 for consolidations) that is far outside a normal day (below 0.78x or above 1.6x),
+with trading volume afterwards up by at least 30% of the same factor. When "previous close" IS adjusted and
+differs from yesterday's close by more than 2%, that ratio is used. Every earlier price is multiplied by the
+ratio. Dividends are not adjusted (unlike Yahoo's prices).
 """
 import glob
 import os
@@ -14,6 +17,7 @@ import pandas as pd
 from research.paths import data
 
 ADJ_MIN = 0.02
+RATIOS = [0.1, 1 / 6, 0.2, 0.25, 1 / 3, 0.4, 0.5, 0.6, 2 / 3, 0.75, 2.0, 5.0, 10.0]
 SERIES_ORDER = {"EQ": 0, "BE": 1, "BZ": 2}
 
 
@@ -58,15 +62,29 @@ def adjusted(g):
     if g.empty:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"]), []
     c = g["close"].to_numpy(float)
+    o = g["open"].to_numpy(float)
     pc = g["prevclose"].to_numpy(float)
+    v = g["volume"].to_numpy(float)
     f = np.ones(len(g))
     events = []
     for i in range(1, len(g)):
-        if c[i - 1] > 0 and pc[i] > 0:
-            r = pc[i] / c[i - 1]
-            if abs(r - 1) > ADJ_MIN:
-                f[:i] *= r
-                events.append((g.index[i], round(r, 4)))
+        if not (c[i - 1] > 0):
+            continue
+        r = None
+        if pc[i] > 0 and abs(pc[i] / c[i - 1] - 1) > ADJ_MIN:
+            r = pc[i] / c[i - 1]                      # NSE adjusted the previous close itself
+        else:
+            x = o[i] / c[i - 1] if o[i] > 0 else np.nan
+            if x < 0.78 or x > 1.6:
+                near = min(RATIOS, key=lambda q: abs(x / q - 1))
+                if abs(x / near - 1) < 0.06:
+                    before = np.nanmedian(v[max(0, i - 20):i]) if i >= 5 else np.nan
+                    after = np.nanmedian(v[i:i + 10])
+                    if before > 0 and after / before >= 0.3 / near:
+                        r = near
+        if r is not None:
+            f[:i] *= r
+            events.append((g.index[i], round(r, 4)))
     out = pd.DataFrame({"Open": g["open"] * f, "High": g["high"] * f, "Low": g["low"] * f, "Close": g["close"] * f,
                         "Volume": g["volume"] / f}, index=g.index)
     return out.dropna(how="any"), events

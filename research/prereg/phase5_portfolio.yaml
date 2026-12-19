@@ -1,0 +1,28 @@
+name: phase5_portfolio
+date: 2026-12-19
+kind: experiment (policies c and d are new ideas: +2 to the ledger); a and b are today's rules, measured
+question: What does each policy do to a real ₹10 lakh account, with idle cash in a liquid fund?
+
+data: Phase 2 baseline D (rows_R_new.pkl, trees_D.pkl), +8.5% exit, test dates one a week, Jan 2018 - Sep 2026
+  (last trades end Dec 2026).
+
+simulator (research/portfolio.py):
+  start ₹10,00,000 on the first test date of 2018. Each pick: buy at the next open with 1% of the account's
+  value (yesterday's close) x the policy's multiplier, or the cash left if less (skipped if under half).
+  Sell when the High reaches +8.5% (at +8.5%), else at session 63's close. 0.45% charges.
+  Idle cash earns SBI Liquid Fund (direct, growth) day by day. Open trades valued at each close.
+
+policies:
+  a: Shortlist as the app builds it (live score >= 20, skip listings under 2 years, skip prices under ₹100 on
+     that day's real NSE price, max 3 per sector, top 15), 1x every week.
+     (The -10 bad-fundamentals points are not in the test table; left out, said so in the report.)
+  b: a, with 2x money in weak weeks (under 40% of stocks above their 200-day average) - the app's banner.
+  c: normal weeks: trees + surprise top 10 at 1x, nothing else (the rest stays in the liquid fund);
+     weak weeks: trees + surprise top 15 at 2x.
+  d: c with the Shortlist ranking (a's list) instead of trees + surprise.
+
+report: XIRR, worst 12 months, worst fall from peak, most money tied up (₹ and %), average % in trades,
+  trades taken / skipped for cash; vs Nifty 50 index fund buy-and-hold and 100% liquid fund over the same dates.
+  Year by year XIRR for each.
+
+decision_rule: report only for this phase; nothing changes in the app without the owner's go-ahead.

@@ -59,6 +59,11 @@ _codes = None
 _names = None
 
 
+def _load_codes():
+    _bse_code("")
+    return _codes
+
+
 def _bse_code(ticker):
     global _codes
     if _codes is None:
@@ -216,3 +221,77 @@ def for_many(tickers, days=14):
         return t, (headlines(t, days), filings(t, days))
     with ThreadPoolExecutor(max_workers=min(len(tickers), 8) or 1) as ex:
         return dict(ex.map(one, tickers))
+
+
+# --- Quarterly results dates from BSE (18 Dec 2026) -------------------------------------------
+# Companies must tell the exchange about the board meeting that approves their results, so BSE's
+# lists are exact, unlike Yahoo's calendar (an estimate, missing for some companies).
+_BSE_BASE = "https://api.bseindia.com/BseIndiaAPI/api/"
+_BSE_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                              "Chrome/131.0 Safari/537.36",
+                "Referer": "https://www.bseindia.com/", "Origin": "https://www.bseindia.com",
+                "Accept": "application/json, text/plain, */*"}
+
+
+class _BseDown(Exception):
+    """Raised inside cached look-ups so a failed answer isn't kept."""
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _bse_upcoming_results_cached():
+    r = requests.get(_BSE_BASE + "Corpforthresults/w", headers=_BSE_HEADERS, timeout=20)
+    r.raise_for_status()
+    rows = r.json()
+    if not isinstance(rows, list):
+        raise _BseDown("unexpected answer")
+    by_code = {str(v): k for k, v in _load_codes().items()}
+    out = {}
+    for x in rows:
+        t = by_code.get(str(x.get("scrip_Code")))
+        try:
+            d = pd.Timestamp(x.get("meeting_date")).date()
+        except (TypeError, ValueError):
+            continue
+        if t and (t not in out or d < out[t]):
+            out[t] = d
+    return out
+
+
+def bse_upcoming_results():
+    """{ticker: date} of announced results board meetings, all companies (one request, cached 6 h)."""
+    try:
+        return _bse_upcoming_results_cached()
+    except Exception as e:
+        print(f"[news] BSE forthcoming results unavailable: {str(e)[:80]}")
+        return {}
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _bse_results_meetings_cached(code):
+    r = requests.get(_BSE_BASE + "BoardMeeting/w", params={"scripcode": code, "purposecode": "", "fromdt": "", "todt": ""},
+                     headers=_BSE_HEADERS, timeout=20)
+    r.raise_for_status()
+    table = r.json().get("Table")
+    if table is None:
+        raise _BseDown("unexpected answer")
+    dates = set()
+    for x in table:
+        if "result" in str(x.get("Purpose_name") or "").lower():
+            try:
+                dates.add(pd.Timestamp(x.get("meeting_date")).date())
+            except (TypeError, ValueError):
+                pass
+    return sorted(dates)
+
+
+def bse_results_meetings(ticker):
+    """Sorted dates of the company's results board meetings on BSE (past and announced); [] if unknown."""
+    code = _bse_code(ticker)
+    if not code:
+        return []
+    try:
+        return _bse_results_meetings_cached(code)
+    except Exception as e:
+        print(f"[news] BSE board meetings for {ticker} unavailable: {str(e)[:80]}")
+        return []
+

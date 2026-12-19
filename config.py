@@ -199,6 +199,10 @@ FUND_MAX_DEBT_EQUITY = 1.5
 FUND_MAX_PE_VS_SECTOR = 2.0
 FUND_NO_DEBT_RULE_SECTORS = ["Banking", "Financial Services"]
 
+# Data check (18 Dec 2026): a last-day move bigger than this is flagged "check the price" (NSE
+# caps most stocks at 20% a day, so a bigger move is usually a data error or a big real event).
+DATA_JUMP_PCT = 0.20
+
 SHORTLIST_MAX_SIZE = 15
 SHORTLIST_MIN_SCORE = 20               # stocks below this score are excluded
 # At most this many Shortlist picks from one sector (owner's choice, Dec 2026). On the

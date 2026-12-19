@@ -400,6 +400,10 @@ def init_db():
             # the Shortlist health bar). NULL on scans saved before this.
             if "loaded_count" not in existing_scan_cols:
                 conn.execute("ALTER TABLE scans ADD COLUMN loaded_count INTEGER")
+            # Migration (18 Dec 2026): the scan's data check (stale prices, odd jumps, failed
+            # stocks) as JSON, for the health bar. NULL on older scans.
+            if "data_issues" not in existing_scan_cols:
+                conn.execute("ALTER TABLE scans ADD COLUMN data_issues TEXT")
 
             # Migration: add status to a table created by an older version.
             existing_user_cols = {row["name"] for row in conn.execute("PRAGMA table_info(authorized_users)")}
@@ -476,7 +480,7 @@ def _run_atomic(conn, stmts):
 
 
 def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_df=None, sector_outlook=None,
-                      loaded_count=None):
+                      loaded_count=None, data_issues=None):
     """
     Persists a scan's shortlist + AI commentary + sector trend/outlook under
     today's date.
@@ -509,11 +513,12 @@ def save_scan_results(shortlist_df, ai_commentary, universe_size, sector_trend_d
             """
             INSERT OR REPLACE INTO scans
                 (scan_date, scan_timestamp, ai_commentary, universe_size, shortlist_size, sector_outlook,
-                 loaded_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                 loaded_count, data_issues)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (scan_date, scan_timestamp, ai_commentary, universe_size, len(shortlist_df), sector_outlook,
-             None if loaded_count is None else int(loaded_count)),
+             None if loaded_count is None else int(loaded_count),
+             None if data_issues is None else json.dumps(data_issues)),
         ),
     ]
 
@@ -1364,7 +1369,12 @@ def get_scan_meta(scan_date):
         if row is None:
             return {}
         row = dict(row)
-        return {k: row.get(k) for k in ("scan_timestamp", "universe_size", "loaded_count")}
+        out = {k: row.get(k) for k in ("scan_timestamp", "universe_size", "loaded_count")}
+        try:
+            out["data_issues"] = json.loads(row["data_issues"]) if row.get("data_issues") else None
+        except (TypeError, ValueError):
+            out["data_issues"] = None
+        return out
     except _DB_ERRORS as e:
         print(f"[db_handler] Failed to fetch scan meta for {scan_date}: {e}")
         return {}

@@ -1,4 +1,5 @@
-"""Results dates with the Phase 0 look-ahead fixed. Writes <DATA>/earn_dates_fixed.pkl.
+"""Results dates with the Phase 0 look-ahead fixed. Writes <DATA>/earn_dates_fixed.pkl (the 250's
+and the Nifty 500's results dates together).
 
 1. Yahoo entries with no time of day (stored as 05:30 IST = midnight UTC) are moved to 15:30, so they count
    from the next session: the results may have come after the close.
@@ -61,8 +62,11 @@ def fix(E, bse):
 
 
 if __name__ == "__main__":
+    bse = bse_result_times()
     E = pickle.load(open(data("earn_dates.pkl"), "rb"))
-    out, a, b = fix(E, bse_result_times())
+    E.update({k: v for k, v in pickle.load(open(data("earn_dates_500.pkl"), "rb")).items() if k not in E})
+    out, a, b = fix(E, bse)
     pickle.dump(out, open(data("earn_dates_fixed.pkl"), "wb"))
     n = sum(len(e) for e in E.values())
-    print(f"events {n:,}: no-time entries moved to after the close {a:,}; moved later to BSE's time {b:,}")
+    print(f"{len(E)} companies, events {n:,}: no-time entries moved to after the close {a:,}; "
+          f"moved later to BSE's time {b:,}")

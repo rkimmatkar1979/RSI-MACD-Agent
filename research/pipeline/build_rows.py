@@ -5,7 +5,10 @@ Same method as the December tables (research/legacy/long_backtest.py + rank_rows
 every 5th session from Apr 2016, the real Nifty 100 + Midcap 150 members on that date, 1 year of bars.
 
     python -m research.pipeline.build_rows <out.pkl> [--prices prices_long.pkl] [--events earn_dates.pkl]
-                                                     [--old-sectors] [--dates N]
+                                                     [--old-sectors] [--dates N] [--universe extras]
+
+--universe extras: Nifty 500 members that are NOT in the Nifty 100 + Midcap 150 on that date (Phase 3 holdout),
+scored among themselves (sector averages, model-input ranks); market-wide inputs are taken from the 250 later.
 """
 import argparse
 import os
@@ -21,11 +24,11 @@ from research.paths import PROJECT, data
 
 STEP, HIST, COST, MAX_DAYS = 5, 252, 0.0045, 63
 TARGETS = {"8": 0.08, "85": 0.085}
-_P = _M = _E = None
+_P = _M = _E = _MINE = None
 
 
-def _init(prices, events, old_sectors):
-    global _P, _M, _E
+def _init(prices, events, old_sectors, universe="mine"):
+    global _P, _M, _E, _MINE
     warnings.filterwarnings("ignore")
     sys.path.insert(0, PROJECT)
     os.chdir(PROJECT)
@@ -34,6 +37,11 @@ def _init(prices, events, old_sectors):
     _P = pickle.load(open(data(prices), "rb"))
     _M = pd.read_csv(data("pit_long.csv"), parse_dates=["start", "end"])
     _M["tk"] = _M["current_symbol"] + ".NS"
+    if universe == "extras":
+        _MINE = _M
+        _M = pd.read_csv(data("pit_data", "broad_intervals_NIFTY500.csv"), parse_dates=["start", "end"])
+        _M["grp"] = "EXTRA"
+        _M["tk"] = _M["current_symbol"] + ".NS"
     _E = pickle.load(open(data(events), "rb"))
     import config
     if not old_sectors:
@@ -59,6 +67,9 @@ def run_date(d):
     from ml import dip_rank as dr
 
     mem = _M[(_M["start"] <= d) & (_M["end"].isna() | (_M["end"] > d))]
+    if _MINE is not None:
+        mine_now = _MINE[(_MINE["start"] <= d) & (_MINE["end"].isna() | (_MINE["end"] > d))]
+        mem = mem[~mem["current_symbol"].isin(set(mine_now["current_symbol"]))]
     grp = dict(zip(mem["tk"], mem["grp"]))
     need = config.FIB_LOOKBACK_DAYS + config.MACD_SLOW
     sl = {}
@@ -120,15 +131,16 @@ def main():
     ap.add_argument("--old-sectors", action="store_true")
     ap.add_argument("--dates", type=int, default=0, help="only every Nth test date (quick checks)")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--universe", default="mine", choices=["mine", "extras"])
     a = ap.parse_args()
-    _init(a.prices, a.events, a.old_sectors)
+    _init(a.prices, a.events, a.old_sectors, a.universe)
     dates = test_dates(_P)
     if a.dates:
         dates = dates[::a.dates]
     print(f"{len(dates)} dates {dates[0].date()} .. {dates[-1].date()}", flush=True)
     parts = []
     with ProcessPoolExecutor(max_workers=a.workers, initializer=_init,
-                             initargs=(a.prices, a.events, a.old_sectors)) as ex:
+                             initargs=(a.prices, a.events, a.old_sectors, a.universe)) as ex:
         for n, r in enumerate(ex.map(run_date, dates, chunksize=4), 1):
             parts.append(r)
             if n % 100 == 0:

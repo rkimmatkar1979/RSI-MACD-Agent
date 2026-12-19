@@ -1,0 +1,172 @@
+{
+ "all": {
+  "n": 7740,
+  "hit": 0.659,
+  "median_days": 17,
+  "within_20": 0.381,
+  "deep": 0.079,
+  "avg_loss_if_missed": -0.097,
+  "rs100": 16801
+ },
+ "weak": {
+  "n": 1320,
+  "hit": 0.805,
+  "median_days": 12,
+  "within_20": 0.555,
+  "deep": 0.045,
+  "avg_loss_if_missed": -0.095,
+  "rs100": 42303
+ },
+ "normal": {
+  "n": 6420,
+  "hit": 0.629,
+  "median_days": 18,
+  "within_20": 0.345,
+  "deep": 0.085,
+  "avg_loss_if_missed": -0.097,
+  "rs100": 11557
+ },
+ "bands": {
+  "under 40": {
+   "all": {
+    "n": 13,
+    "hit": 1.0,
+    "median_days": 6,
+    "within_20": 0.846,
+    "deep": 0.0,
+    "avg_loss_if_missed": NaN,
+    "rs100": 75500
+   },
+   "normal": {
+    "n": 0
+   },
+   "weak": {
+    "n": 13,
+    "hit": 1.0,
+    "median_days": 6,
+    "within_20": 0.846,
+    "deep": 0.0,
+    "avg_loss_if_missed": NaN,
+    "rs100": 75500
+   }
+  },
+  "40-49": {
+   "all": {
+    "n": 297,
+    "hit": 0.737,
+    "median_days": 14,
+    "within_20": 0.468,
+    "deep": 0.044,
+    "avg_loss_if_missed": -0.076,
+    "rs100": 35668
+   },
+   "normal": {
+    "n": 237,
+    "hit": 0.688,
+    "median_days": 15,
+    "within_20": 0.418,
+    "deep": 0.055,
+    "avg_loss_if_missed": -0.075,
+    "rs100": 28379
+   },
+   "weak": {
+    "n": 60,
+    "hit": 0.933,
+    "median_days": 7,
+    "within_20": 0.667,
+    "deep": 0.0,
+    "avg_loss_if_missed": -0.09,
+    "rs100": 64459
+   }
+  },
+  "50-59": {
+   "all": {
+    "n": 2312,
+    "hit": 0.659,
+    "median_days": 17,
+    "within_20": 0.387,
+    "deep": 0.077,
+    "avg_loss_if_missed": -0.094,
+    "rs100": 17597
+   },
+   "normal": {
+    "n": 2041,
+    "hit": 0.644,
+    "median_days": 17,
+    "within_20": 0.372,
+    "deep": 0.08,
+    "avg_loss_if_missed": -0.095,
+    "rs100": 14828
+   },
+   "weak": {
+    "n": 271,
+    "hit": 0.771,
+    "median_days": 14,
+    "within_20": 0.498,
+    "deep": 0.048,
+    "avg_loss_if_missed": -0.086,
+    "rs100": 38447
+   }
+  },
+  "60-69": {
+   "all": {
+    "n": 3151,
+    "hit": 0.649,
+    "median_days": 18,
+    "within_20": 0.362,
+    "deep": 0.08,
+    "avg_loss_if_missed": -0.096,
+    "rs100": 15184
+   },
+   "normal": {
+    "n": 2728,
+    "hit": 0.625,
+    "median_days": 19,
+    "within_20": 0.334,
+    "deep": 0.085,
+    "avg_loss_if_missed": -0.096,
+    "rs100": 11125
+   },
+   "weak": {
+    "n": 423,
+    "hit": 0.804,
+    "median_days": 13,
+    "within_20": 0.546,
+    "deep": 0.047,
+    "avg_loss_if_missed": -0.098,
+    "rs100": 41364
+   }
+  },
+  "70+": {
+   "all": {
+    "n": 1967,
+    "hit": 0.66,
+    "median_days": 17,
+    "within_20": 0.389,
+    "deep": 0.084,
+    "avg_loss_if_missed": -0.102,
+    "rs100": 15218
+   },
+   "normal": {
+    "n": 1414,
+    "hit": 0.603,
+    "median_days": 19,
+    "within_20": 0.318,
+    "deep": 0.098,
+    "avg_loss_if_missed": -0.103,
+    "rs100": 4851
+   },
+   "weak": {
+    "n": 553,
+    "hit": 0.805,
+    "median_days": 12,
+    "within_20": 0.571,
+    "deep": 0.049,
+    "avg_loss_if_missed": -0.097,
+    "rs100": 41726
+   }
+  }
+ },
+ "source": "Shortlist picks Apr 2016 - Sep 2026, today's rules (incl. -10 per bad fundamental); exit +8% within 63 sessions else day 63; 0.45% costs",
+ "made": "2026-12-19"
+}

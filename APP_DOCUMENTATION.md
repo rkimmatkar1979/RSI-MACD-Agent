@@ -272,6 +272,7 @@ Laid out for quick daily use, including on a phone. Top to bottom:
    - A blue **"📰 Why it dropped (AI, from recent news)"** line: one sentence on whether the fall looks like company news, the whole sector falling, or no clear reason (broad market). Written by the LLM once per scan for all shortlisted stocks on a background thread, from each stock's recent headlines and its own BSE filings (since 18 Dec 2026), plus its distance from the 90-day and 52-week highs and its sector's 10-day move. Hidden when no LLM key is set or the call fails. **Information only: it never changes a score or the shortlist.**
    - A yellow **"Before buying"** box with the full heads-up sentences, when there are any.
    - **Quick execution strip:** Last Close, **GTT Sell Target (+8.5%)**, **63-Day Review Date** (scan date + 90 calendar days).
+   - **🧭 What to expect** (19 Dec 2026): how past Shortlist picks bought in the same kind of week turned out (10-year backtest, today's rules; `expectations.json`). Normal week: 63 of 100 reached +8.5%, half of those within 18 trading days; 37 of 100 hadn't by the 3-month review (down ~10% on average then); 8 of 100 fell more than 15%. Weak-market week: 80 of 100, typically within 12 trading days; 5 of 100 fell more than 15%. Shown by market state, not by Score, because a higher Score didn't mean a better outcome (section 10D).
    - Nearest Fib, 52W High, Vol vs 20D Avg, Buy % / Sell %, Sector Trend (10D), then the plain-word reasons.
 5. **Company basics** for the selected stock: a short **About** description of what the company does (screener.in, else Yahoo), 8 key numbers (market cap, P/E, P/B, EPS, ROE, **debt / equity**, profit margin, dividend yield), the **quarterly P&L** and the **shareholding pattern**, each for the last 4 quarters. In split view they fill the space under the table; otherwise they sit above the chart. They're pre-loaded for the shortlist after each scan so they open instantly.
    - **Debt / equity** is shown as a plain multiple (e.g. 0.45×): borrowings ÷ shareholders' equity from the latest balance sheet on screener.in, else Yahoo's figure ÷ 100 (Yahoo gives it ×100). For banks it counts borrowings only, not customer deposits, and says so under the number. ROE, P/E, market cap and dividend yield missing on Yahoo are filled from screener.in.
@@ -288,6 +289,19 @@ Laid out for quick daily use, including on a phone. Top to bottom:
 - **Auto-refresh:** right after a scan, while ML-2 is still computing, this part of the page refreshes itself every 3 seconds until the 📰 "Why it dropped" lines and the test lists arrive, then stops. The selected stock stays selected even when the rows re-sort.
 - **Watchlist:** pin stocks with ⭐ (saved per user).
 - **Card view:** one compact card per stock (ticker, score, close and +8.5% target, heads-up flags) with a Details button, no sideways scrolling.
+
+### 💼 My Trades tab (everyone sees it; added 19 Dec 2026)
+Tracks the stocks you actually bought to the app's fixed exit. Information only: it never changes a score or the Shortlist.
+
+- **Add a stock you bought:** pick the stock (or type any NSE symbol), buy date, buy price (defaults to the last close; change it to your fill) and quantity. It shows the money invested, the **+8.5% target** and the **review date** (buy date + 90 days, about 63 trading days).
+- **Summary:** open trades, money in them, open profit / loss, and booked profit / loss with how many sold at a profit.
+- **Open trades table** (Stock pinned): status, price now, % still to the target, profit / loss in ₹ and %, days held, review date, buy details, the target, and "Also": `📅 results <date>` within 14 days (BSE dates) and the stock's place and Score if it's in today's Shortlist. Status is one of:
+  - 🎯 **Target reached <date>**: a day's high after the buy date touched buy × 1.085, so a GTT sell order would have filled; mark it sold.
+  - ⏰ **Past its review date** without reaching the target (the backtest closes these at the review date).
+  - ⏳ **Waiting**: % to go and days to the review.
+- **Mark a trade sold** (date and price default to the day the target was hit and the target price) or **remove** a trade entered by mistake (needs a tick to confirm).
+- **Sold trades:** profit / loss and days held; brokerage and taxes aren't included.
+- Saved per login in the `my_trades` table, which is **not** in the public backup (it holds emails). Code: `my_trades.py`.
 
 ### 💰 Mutual Funds tab (everyone sees it)
 Completely separate from the stock screen: nothing here touches the score or the Shortlist. Direct plan, growth option only.
@@ -622,6 +636,8 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Size / government:* direction picked on 2016–18 (Midcap 150 and private both better), judged on 2019 – Sep 2026: favour midcaps −₹455; favour private +₹815 (z 1.20). PSU dips made ₹10,472 vs ₹16,536 for private ones, with more deep losers (10.7 vs 8.2).
   - *Cash-rich* (almost no debt, investments ≥ borrowings): did *worse* (₹13,058 vs ₹16,947); +10 points −₹1,322.
   - *March buying* (2× money on March dates, the year-end selling idea): March buys made ₹38,284 per 100 trades vs ₹14,996 on other dates, better in 8 of 10 years (z 2.20; trees + surprise z 2.94), but worse in 2017 and badly in March 2020 (−₹56,198 vs other dates). 14 of the 40 March dates were already weak-market weeks; in normal weeks only, z 0.33. Below the bar. Seen while checking, not a rule: buys in **December – February** were the weakest months on both lists (−₹4,000 to −₹17,000 per 100 trades in normal weeks).
+- **Does a higher Score mean a better pick?** (19 Dec 2026, information; Shortlist with today's rules, 2016 – Sep 2026). Comparing ranks on the **same day**: the Score's top 5 made ₹15,827 per 100 trades, ranks 6–10 ₹15,681, ranks 11–15 ₹18,895 (top 5 behind ranks 11–15 in 4 of 6 periods). By Score band, picks scoring 70+ in normal weeks did worst (₹4,851, 60 of 100 reached +8%). **The Score doesn't rank the dips it picks.** Trees + surprise does: its top 10 made ~₹20,300 vs ₹15,923 for its ranks 11–15 (normal weeks ₹13,400 vs ₹6,621), top 5 ahead in 4 of 5 periods (not 2018). Another reason to watch the Score v2 decision (live trades finish from about March 2027).
+- **Insider buying** (19 Dec 2026): not testable. BSE's company filings record big holders crossing 5% / 2% thresholds (SEBI SAST Reg. 29) but not whether they bought or sold, and BSE's insider-trade database only loads inside its website; NSE's has refused automated access. Left open.
 - **News round 3** (17 Dec 2026, same BSE filings, routine ones such as trading-window notices left out; rules fixed beforehand). Was a big fall "explained" by a company filing? Among dips 5%+ below the 90-day high, per 100 trades: fell 4%+ on a day **with** a filing ₹18,675 (442 dips); fell 4%+ with **no** filing ₹25,899 (582 dips, 77 winners per 100); all dips ₹11,575; 3+ filings in 7 days ₹14,045 vs none ₹9,261. On the trees + surprise picks: preferring explained falls +₹3 (z 0.02); skipping unexplained falls −₹178; preferring news-heavy stocks −₹2,495 (z −2.30, worse in every period). **None passes; rejected.** Unexplained falls did *better*, the opposite of the idea.
 - **Five more tests** (2018 – Sep 2026, your 250; rules fixed beforehand). None passes:
   - *Sector-wide vs lone dips:* lone dips (under 20% of the sector dipping) made only ₹800 per 100 trades, but they are rare (107 of 63,551) and the tree ranking already avoids them; preferring sector-wide dips −₹1,267, skipping lone dips −₹70.
@@ -799,6 +815,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `ml/dip_rank.py` | The two new dip rankings (section 10D): live inputs (identical to the 10-year backtest's), Yahoo results dates, predictions, and retraining |
 | `ml/models/dip_rank_weighted.json`, `dip_rank_trees_eps.json` (+ `_meta.json`) | The new rankings' trained models |
 | `company_names.json` | Company name of each stock, used to search Google News and Bing News for headlines |
+| `my_trades.py` | The 💼 My Trades tab (status of each trade vs the +8.5% target and 90-day review); table `my_trades` |
+| `expectations.json` | "What to expect" numbers for the stock panel (10-year backtest of Shortlist picks by market state and Score band) |
 | `news.py`, `bse_codes.json` | Headlines (Google News, Bing News, Yahoo) and the company's BSE filings for the stock panel and the AI lines; information only. Also the results dates for the 📅 heads-up (`bse_results_meetings`, `bse_upcoming_results`) |
 | `score_v2.py` | Score v2: turns the trees + surprise model into the 0–100 Score when `SCORE_V2_ENABLED` is on; falls back to the normal Score on any failure |
 | `listing.py`, `listing_dates.json` | First trading date of each stock, for the "skip recent listings" rule; a stock missing from the file is looked up once on Yahoo |

@@ -7,6 +7,7 @@ Run with:  streamlit run app.py
 import glob
 import html
 import io
+import json
 import os
 import re
 import time
@@ -788,6 +789,7 @@ if not _context_sector_trends.empty:
 selected_rows = []
 
 TAB_SHORTLIST = "📋 Shortlist"
+TAB_TRADES = "💼 My Trades"
 TAB_MF = "💰 Mutual Funds"
 TAB_CUSTOM = "🎯 Custom Analysis"
 TAB_ML = "🤖 ML Predictions"
@@ -795,7 +797,7 @@ TAB_PORTFOLIO = "🧭 Portfolio Analyzer"
 TAB_ANALYTICS = "📊 Analytics"
 TAB_ADMIN = "👑 Admin"
 _TAB_CONTAINER_KEYS = {
-    TAB_SHORTLIST: "shortlist", TAB_MF: "mf",
+    TAB_SHORTLIST: "shortlist", TAB_TRADES: "trades", TAB_MF: "mf",
     TAB_CUSTOM: "custom", TAB_ML: "ml", TAB_PORTFOLIO: "portfolio", TAB_ANALYTICS: "analytics", TAB_ADMIN: "admin",
 }
 
@@ -808,7 +810,7 @@ ANALYTICS_TAB_ENABLED = False
 # any deployed/production build until the model is actually validated.
 ML_PREDICTIONS_TAB_ENABLED = True
 
-tab_names = [TAB_SHORTLIST, TAB_MF]
+tab_names = [TAB_SHORTLIST, TAB_TRADES, TAB_MF]
 if can_use_admin_tools:
     tab_names.append(TAB_CUSTOM)
     if ML_PREDICTIONS_TAB_ENABLED:
@@ -865,6 +867,7 @@ st.markdown(
 )
 
 tab_shortlist = st.container(key="tab_shortlist")
+tab_trades = st.container(key="tab_trades")
 tab_mf = st.container(key="tab_mf")
 tab_portfolio = st.container(key="tab_portfolio")
 tab_custom = st.container(key="tab_custom") if can_use_admin_tools else None
@@ -1875,6 +1878,46 @@ def _drop_reasons_for(scan_key, signals):
     return _drop_reasons_job(scan_key, json.dumps(stocks, sort_keys=True))
 
 
+@st.cache_data(show_spinner=False)
+def _load_expectations():
+    """expectations.json: how past Shortlist picks turned out (10-year backtest, 19 Dec 2026)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "expectations.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _render_expectation(scan_date):
+    """
+    "What to expect" for a pick (19 Dec 2026), from how past Shortlist picks did in the same kind of
+    market (weak week = under 40% of stocks above their 200-day average, else normal). Not by Score:
+    in the 10-year test a higher Score didn't mean a better outcome, the market state did.
+    """
+    exp = _load_expectations()
+    if not exp:
+        return
+    ms = _load_market_state() or {}
+    weak = None
+    try:
+        from ml.shadow_picks import WEAK_BREADTH
+        if ms.get("breadth200") is not None and (pd.Timestamp(str(scan_date)) - pd.Timestamp(ms["scan_date"])).days <= 7:
+            weak = ms["breadth200"] < WEAK_BREADTH
+    except Exception:
+        weak = None
+    s = exp["weak" if weak else "normal" if weak is not None else "all"]
+    kind = ("a **weak-market week** like this one" if weak else "a **normal week** like this one" if weak is not None
+            else "all weeks")
+    reach, never = round(s["hit"] * 100), round((1 - s["hit"]) * 100)
+    st.info(
+        f"🧭 **What to expect** - past Shortlist picks bought in {kind} (10 years, 2016 – 2026): "
+        f"**{reach} of 100 reached +8.5%**, half of those within **{s['median_days']} trading days**; "
+        f"**{never} of 100 hadn't by the 3-month review** (they were down {abs(s['avg_loss_if_missed']) * 100:.0f}% "
+        f"on average then), and **{s['deep'] * 100:.0f} of 100 fell more than 15%**. "
+        "So a slow stock is normal for this plan; the 3-month review is part of it."
+    )
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def _load_market_state():
     return db_handler.get_latest_market_state()
@@ -2064,6 +2107,8 @@ def _render_stock_inspector(sel_ticker, ml, ml_info, watchlist, flags=(), drop_r
         ("GTT Sell Target (+8.5%)", f"₹{_close * GTT_TARGET_MULT:,.2f}", None),
         ("63-Day Review Date", _review, f"scan date + {REVIEW_AFTER_DAYS} days"),
     ])
+    if sel_ticker not in config.GOLD_SILVER_TICKERS:
+        _render_expectation(scan_date)
     _stat_tiles([
         ("Nearest Fib", f"{sel_row['nearest_fib_level']} @ {sel_row['nearest_fib_price']:.2f}", None),
         ("52W High", f"₹{sel_row['week52_high']:,.2f}", f"{sel_row['pct_from_52w_high'] * 100:.1f}% below"),
@@ -3003,6 +3048,11 @@ def _mf_categories_for(cats):
 
 
 PF_PROFILES = {"Safe": "🛡️ Safe", "Balanced": "⚖️ Balanced", "Aggressive": "🚀 Aggressive"}
+
+if active_tab == TAB_TRADES:
+    with tab_trades:
+        import my_trades
+        my_trades.render(user_email, signals_df, scan_date)
 
 if active_tab == TAB_PORTFOLIO:
     with tab_portfolio:

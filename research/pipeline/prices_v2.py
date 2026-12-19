@@ -13,6 +13,31 @@ from research.paths import data
 from research.pipeline.nse_prices import adjusted, load_bhav, raw_series, renames, symbol_chain
 
 GAP = 0.02
+BROKEN_GAPS = 100       # a Yahoo series with this many >2% disagreements is replaced by NSE's
+
+
+def patch_yahoo(y, n, nse_days):
+    """Yahoo bars with Open = High = Low = Close: dropped on NSE holidays (Yahoo's filler), replaced by NSE's bar
+    (scaled to Yahoo's price level on the previous common day) when NSE traded the stock that day."""
+    flat = (y["Open"] == y["High"]) & (y["High"] == y["Low"]) & (y["Low"] == y["Close"])
+    if not flat.any():
+        return y, 0, 0
+    y = y.astype(float)
+    holiday = flat & ~y.index.isin(nse_days)
+    y = y[~holiday]
+    fixed = 0
+    for d in y.index[flat.reindex(y.index, fill_value=False)]:
+        if n is None or d not in n.index:
+            continue
+        prev = [x for x in y.index[y.index < d] if x in n.index]
+        if not prev:
+            continue
+        k = y.at[prev[-1], "Close"] / n.at[prev[-1], "Close"]
+        for c in ["Open", "High", "Low", "Close"]:
+            y.at[d, c] = n.at[d, c] * k
+        y.at[d, "Volume"] = n.at[d, "Volume"] / k
+        fixed += 1
+    return y, int(holiday.sum()), fixed
 
 
 def members():
@@ -45,14 +70,18 @@ def main():
     pd.DataFrame(info).to_csv(data("nse_built.csv"), index=False)
     print(f"rebuilt from NSE: {len(built)} of {len(info)} companies Yahoo doesn't have")
 
-    # Yahoo vs NSE: daily returns on common days
+    # Yahoo vs NSE: daily returns on common days (before patching), then patch Yahoo
+    nse_days = set(bh["date"].unique())
     gaps, summ = [], []
+    patched, dropped, fixed_n, replaced = {}, 0, 0, []
     for t, y in yahoo.items():
         sym = t[:-3]
         g = raw_series(bh, symbol_chain(sym, rn))
+        n = adjusted(g)[0] if not g.empty else None
+        py, a, b = patch_yahoo(y, n, nse_days)
+        patched[t], dropped, fixed_n = py, dropped + a, fixed_n + b
         if g.empty:
             continue
-        n, _ = adjusted(g)
         j = pd.concat([y["Close"].rename("y"), n["Close"].rename("n")], axis=1, join="inner").dropna()
         j = j[j.index >= "2014-07-01"]
         if len(j) < 60:
@@ -63,6 +92,9 @@ def main():
         for day, v in bad.items():
             gaps.append({"ticker": t, "date": day.date(), "yahoo_ret": round(ry[day], 4), "nse_ret": round(rnse[day], 4),
                          "diff": round(v, 4)})
+        if len(bad) >= BROKEN_GAPS:
+            patched[t] = n[n.index >= y.index[0]]
+            replaced.append(t)
         ratio = j["y"] / j["n"]
         summ.append({"ticker": t, "days": len(j), "gaps_over_2pct": len(bad),
                      "yahoo_vs_nse_drift_pct_per_year": round((np.log(ratio.iloc[-1] / ratio.iloc[0]) /
@@ -74,7 +106,9 @@ def main():
     print(f"compared {len(S)} companies, {S['days'].sum():,} stock-days; days with returns >2% apart: {len(G):,} "
           f"({len(G) / S['days'].sum():.3%}) in {S[S.gaps_over_2pct > 0].shape[0]} companies")
     print("median dividend drift (Yahoo back-adjustment), % a year:", S["yahoo_vs_nse_drift_pct_per_year"].median())
-    all_p = dict(yahoo)
+    print(f"Yahoo patch: {dropped:,} holiday filler bars dropped, {fixed_n:,} lost bars replaced by NSE's; "
+          f"series replaced by NSE (>= {BROKEN_GAPS} disagreements): {replaced}")
+    all_p = dict(patched)
     all_p.update(built)
     pickle.dump(all_p, open(data("prices_all_v2.pkl"), "wb"))
     print("prices_all_v2:", len(all_p), "companies")

@@ -39,3 +39,24 @@ def trees_wf(rows, ret="ret8", clip_hi=0.08, gap_days=100, first_year=2018, last
         m = XGBRegressor(n_jobs=8, **TREES_PARAMS)
         pool.loc[te, col] = m.fit(X.loc[tr, cols], y[tr]).predict(X.loc[te, cols])
     return pool[pool["date"] >= f"{first_year}-01-01"]
+
+
+def trees_holdout(train_rows, test_rows, ret="ret85", clip_hi=0.085, gap_days=110, first_year=2018, last_year=2026,
+                  feats=TREES_FEATS, col="t"):
+    """Learn year by year from train_rows' dip pool only; predict test_rows' dip pool (inputs ranked within each
+    universe's own pool on each date). Returns test_rows' 2018+ dip pool with `col`."""
+    tp = train_rows[train_rows["off90"] >= POOL_OFF90].copy()
+    sp = test_rows[test_rows["off90"] >= POOL_OFF90].copy()
+    y = (tp[ret] - tp.groupby("date")[ret].transform("mean")).clip(-0.25, clip_hi)
+    Xt, Xs = features(tp, feats), features(sp, feats)
+    cols = feats + MARKET
+    sp[col] = np.nan
+    for yr in range(first_year, last_year + 1):
+        st = pd.Timestamp(f"{yr}-01-01")
+        tr = (tp["date"] < st - pd.Timedelta(days=gap_days)).to_numpy()
+        te = ((sp["date"] >= st) & (sp["date"] < pd.Timestamp(f"{yr + 1}-01-01"))).to_numpy()
+        if te.sum() == 0:
+            continue
+        m = XGBRegressor(n_jobs=8, **TREES_PARAMS).fit(Xt.loc[tr, cols], y[tr])
+        sp.loc[te, col] = m.predict(Xs.loc[te, cols])
+    return sp[sp["date"] >= f"{first_year}-01-01"]

@@ -25,12 +25,12 @@ yield, favour midcap, favour private over PSU, cash-rich, March 2×). Counting e
 |---|---|---|---|---|---|
 | – | 19 Dec 2026 | Phase 0 audit (data gaps, look-ahead checks) | – | info only, see research/reports/phase0_audit.md | no |
 | – | 19 Dec 2026 | Phase 1 harness reproduces baselines (₹10,834 / ₹18,470) | – | info only, exact match | no |
-| – | 19 Dec 2026 | Phase 2 data fixes, baselines re-measured | phase2_data_fixes.yaml | pending | no |
-| – | 19 Dec 2026 | Phase 3 Nifty 500 holdout (validation of trees + surprise) | phase3_holdout_nifty500.yaml | pending | no |
-| – | 19 Dec 2026 | Phase 4 verdict-rule power check | phase4_verdict_power.yaml | pending | no |
-| 53 | 19 Dec 2026 | Phase 5 policy c: trees top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | pending | yes |
-| 54 | 19 Dec 2026 | Phase 5 policy d: Shortlist top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | pending | yes |
-| 55 | 19 Dec 2026 | Phase 6a week-quality sizing 0.5/1/2x | phase6_week_quality_and_parts.yaml | pending | yes |
-| 56 | 19 Dec 2026 | Phase 6b rank by expected ₹ from outcome in parts | phase6_week_quality_and_parts.yaml | pending | yes |
+| – | 19 Dec 2026 | Phase 2 data fixes, baselines re-measured | phase2_data_fixes.yaml | done 20 Dec: new standard D = live ₹10,871, trees ₹17,601 (z 2.59), see reports/phase2_data_fixes.md | no |
+| – | 19 Dec 2026 | Phase 3 Nifty 500 holdout (validation of trees + surprise) | phase3_holdout_nifty500.yaml | done 20 Dec: trees ₹10,484 vs live ₹4,246 on unseen stocks, rank link z 3.96; lost 2019–20, no pass | no |
+| – | 19 Dec 2026 | Phase 4 verdict-rule power check | phase4_verdict_power.yaml | done 20 Dec: today's rule at 75 trades picks the better list 44%, false alarm 33% | no |
+| 53 | 19 Dec 2026 | Phase 5 policy c: trees top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | ran 20 Dec before the owner dropped Phase 5; not reported or pursued (counted because it was run) | yes |
+| 54 | 19 Dec 2026 | Phase 5 policy d: Shortlist top 10 normal / top 15 at 2x weak | phase5_portfolio.yaml | ran 20 Dec before the owner dropped Phase 5; not reported or pursued | yes |
+| 55 | 19 Dec 2026 | Phase 6a week-quality sizing 0.5/1/2x | phase6_week_quality_and_parts.yaml | FAIL: XIRR 10.8% vs 11.1% (1x) and 12.9% (2x weak) | yes |
+| 56 | 19 Dec 2026 | Phase 6b rank by expected ₹ from outcome in parts | phase6_week_quality_and_parts.yaml | FAIL: ₹14,504 vs trees ₹17,601 (z −1.57) | yes |
 
 **Running count: 56**

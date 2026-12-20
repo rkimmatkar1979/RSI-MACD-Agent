@@ -34,7 +34,8 @@ def load_prices():
 
 def trade_paths(trades, prices, cal, ret="ret85", days="days85", hit="hit85"):
     """Adds entry/exit calendar positions and the close/entry path for each trade."""
-    pos = {d: i for i, d in enumerate(cal)}
+    def at(day):                      # position of `day` (or the next calendar day) in cal
+        return min(int(cal.searchsorted(day)), len(cal) - 1)
     out = []
     for r in trades.itertuples(index=False):
         df = prices[r.ticker]
@@ -43,8 +44,10 @@ def trade_paths(trades, prices, cal, ret="ret85", days="days85", hit="hit85"):
         n_held = int(getattr(r, days)) if getattr(r, hit) else MAX_DAYS
         exit_day = df.index[i + n_held]
         e = df["Open"].iloc[i + 1]
-        path = (df["Close"].iloc[i + 1:i + n_held + 1] / e).reindex(cal[pos[entry_day]:pos[exit_day] + 1]).ffill()
-        out.append((pos[entry_day], pos[exit_day], float(getattr(r, ret)), path.to_numpy(), float(r.mult)))
+        a, b = at(entry_day), at(exit_day)
+        c = df["Close"].iloc[i + 1:i + n_held + 1] / e
+        path = c.reindex(cal[a:b + 1].union(c.index)).ffill().reindex(cal[a:b + 1]).bfill()
+        out.append((a, b, float(getattr(r, ret)), path.to_numpy(), float(r.mult)))
     return out
 
 
@@ -81,7 +84,11 @@ def simulate(trades, prices, label, ret="ret85", days="days85", hit="hit85", bas
                 shrunk += 1
             cash -= amt
             open_[k] = (amt, t)
-        held = sum(amt * t[3][di - t[0]] for amt, t in open_.values())
+        # a trade that reaches the target on the day it was bought is sold the same day
+        for k in [k for k, (amt, t) in open_.items() if t[1] <= di]:
+            amt, t = open_.pop(k)
+            cash += amt * (1 + t[2])
+        held = sum(amt * t[3][min(di - t[0], len(t[3]) - 1)] for amt, t in open_.values())
         eq[di] = cash + held
         inv[di] = held
         last_val = eq[di]

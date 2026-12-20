@@ -64,6 +64,15 @@ def main():
     pd.DataFrame(out)[keep].to_csv(data("phase2_table.csv"), index=False)
     print("\nA must equal December (₹10,834 / ₹18,470):", round(A[0]["₹/100"]), round(A[1]["₹/100"]))
 
+    # robustness: D without the companies built from NSE data (their splits are detected from prices)
+    built = set(pd.read_csv(data("nse_built.csv")).query("days >= 60")["company"] + ".NS")
+    keep_r = R_new[~R_new["ticker"].isin(built)]
+    keep_t = D[2][~D[2]["ticker"].isin(built)]
+    lv, tt = h.live_picks(keep_r), h.top_n(keep_t, "t")
+    x = h.evaluate(tt, "D trees, no NSE-built", base=lv, out=h.OUT_85)
+    print(f"\nD without NSE-built companies: live ₹{h._std(lv, h.OUT_85)['ret'].mean() * 1e6:,.0f}, trees "
+          f"₹{x['₹/100']:,.0f}, z {x['z vs live']:.2f} (NSE-built rows: {R_new['ticker'].isin(built).mean():.1%})")
+
     # rows added by the fixes
     print(f"\nrows: old {len(R_old):,}, new {len(R_new):,} (+{len(R_new) - len(R_old):,} from the rebuilt companies)")
     print("sector 'Other' share: old", f"{(R_old.sector == 'Other').mean():.1%}", "new", f"{(R_new.sector == 'Other').mean():.1%}")

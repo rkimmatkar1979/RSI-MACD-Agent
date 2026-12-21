@@ -1,9 +1,9 @@
 """
 Score v2 - the "trees + surprise" dip ranking as the app's one Score (built 17 Dec 2026).
 
-OFF until the owner switches config.SCORE_V2_ENABLED on. The plan (APP_DOCUMENTATION.md
-section 10E) is to decide once trees + surprise has 75+ finished live trades in the ML tab's
-verdict card: switch if it made more money than the current Score with no more deep losers.
+OFF until the owner switches config.SCORE_V2_ENABLED on. Decision rule (20 Dec 2026, APP_DOCUMENTATION.md
+section 6): decided on the 9-year backtest; live tracking is only a safety check (weekly match
+check + disaster stop in ml/shadow_picks.py).
 
 What it does when on: every stock at least 5% below its 90-day high (the dip pool the model
 was trained on) gets the model's prediction (ml/dip_rank.py, ml/models/dip_rank_trees_eps.json,

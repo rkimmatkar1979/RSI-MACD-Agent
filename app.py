@@ -1128,16 +1128,24 @@ def _load_shadow_report():
 
 
 def _render_ml_verdict_card(detail):
-    """Top-of-tab scoreboard: does 70/30 or 50/50 beat Live on BOTH money and fewer deep losers?"""
-    from ml.shadow_picks import (VERDICT_GOAL_TRADES, VERDICT_MIN_TRADES, VERDICT_NAMES,
-                                 verdict_numbers, verdict_text)
+    """Top-of-tab safety check for trees + surprise (rule set 20 Dec 2026), plus every tracked list's numbers."""
+    from ml.shadow_picks import STOP_WEEKS, VERDICT_NAMES, verdict_numbers, verdict_text
     nums = verdict_numbers(detail)
-    resolved, verdict = verdict_text(nums)
+    weeks, verdict = verdict_text(nums)
     with st.container(border=True):
-        st.markdown("#### 🏁 Verdict: live score vs the tracked alternatives")
-        st.markdown(f"**Completed Trades: {resolved} / {VERDICT_GOAL_TRADES}** "
-                    "(full 63-trading-day window passed; one scan a week; counted per list)")
-        st.progress(min(resolved / VERDICT_GOAL_TRADES, 1.0))
+        st.markdown("#### 🏁 Safety check: trees + surprise vs the live score")
+        st.markdown(f"**Finished weeks: {min(weeks, STOP_WEEKS)} / {STOP_WEEKS}** "
+                    "(full 63-trading-day window passed; one scan a week)")
+        st.progress(min(weeks / STOP_WEEKS, 1.0))
+        st.caption("Which list to use is decided on the 9-year backtest (about 430 weeks). A few months of "
+                   "live trades can't settle it, so this card only checks that trees + surprise isn't doing "
+                   "far worse than it ever did in the past.")
+        if weeks < STOP_WEEKS:
+            st.info(verdict)
+        elif verdict.startswith("✅"):
+            st.success(verdict)
+        else:
+            st.error(verdict)
         cols = st.columns(len(VERDICT_NAMES))
         for col, (v, label) in zip(cols, VERDICT_NAMES.items()):
             x = nums[v]
@@ -1148,15 +1156,6 @@ def _render_ml_verdict_card(detail):
                 st.metric("Deep Losers (>15% down)",
                           f"{x['deep']}" + (f"  ({x['deep_per_100']:.1f} per 100)" if x["n"] else ""))
                 st.caption(f"{x['n']} finished trades")
-        st.caption("The two 'New' dip rankings started being tracked in December 2026, so they fill in "
-                   "about 3 months after the others; they're only judged once they have "
-                   f"{VERDICT_MIN_TRADES}+ finished trades of their own.")
-        if resolved < VERDICT_MIN_TRADES:
-            st.info(verdict)
-        elif verdict.startswith("✅"):
-            st.success(verdict)
-        else:
-            st.warning(verdict)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -3415,7 +3414,7 @@ if can_use_admin_tools and ML_PREDICTIONS_TAB_ENABLED:
             "`python -m ml.backfill` to (re)train and refresh these numbers."
         )
 
-        # Verdict card from the live forward-tracking log (shadow_picks).
+        # Safety check card from the live forward-tracking log (shadow_picks).
         # Only computed while this tab is open: it downloads prices (cached 1h).
         if active_tab == TAB_ML:
             _vs, _vd = _load_shadow_report()

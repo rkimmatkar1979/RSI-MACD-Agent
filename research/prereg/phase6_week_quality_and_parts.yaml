@@ -1,0 +1,27 @@
+name: phase6_week_quality_and_parts
+date: 2026-12-19
+kind: two experiments (+2 to the ledger)
+data: Phase 2 baseline D (+8.5% exit, all data fixes), 2018 - Sep 2026, models trained on the 250 only.
+
+6a_week_quality:
+  measure: week quality = average trees + surprise prediction across that date's whole dip pool.
+  sizing: 0.5x / 1x / 2x for the bottom / middle / top third of week quality. The two cut points for year Y are
+    learned only from week-quality values of earlier years (2018 has no earlier predictions: 1x all year).
+  tested in the Phase 5 simulator (same settings) as:
+    e: trees + surprise top 15 every week, week-quality sizing
+  references in the same run: g = trees top 15 at 1x every week; h = trees top 15, 2x in weak weeks; c (Phase 5).
+  pass: e beats both g and h on XIRR without a worse "worst 12 months" (report only otherwise).
+  also reported: ₹ per 100 trades by week-quality third (each year scored with its own earlier-years cut points).
+
+6b_outcome_in_parts:
+  models (year-by-year, same 110-day gap, dip pool of the 250, inputs = trees + surprise inputs):
+    P(hit +8.5% within 63 sessions)        XGBoost classifier (depth 3, 300 trees, lr 0.03, same settings as trees)
+    days to target                          XGBoost survival:aft (normal, scale 1.0), censored at day 63
+    P(fall: result below -15%)              XGBoost classifier
+  calibration: for test year Y, isotonic calibration fitted on the out-of-sample predictions of years before Y
+    (2018: none).
+  expected ₹ = P_hit x (8.5% - 0.45%) + P_deep x (average result of deep losers before Y)
+               + (1 - P_hit - P_deep) x (average result of the other misses before Y)
+  ranking: top 15 of the dip pool by expected ₹ vs trees + surprise top 15 (both +8.5%).
+  pass: the usual bar against trees + surprise (+₹2,000, z >= 3.05, every period better, no more deep losers).
+  also reported: calibration by tenths, days-model concordance on trades that hit.

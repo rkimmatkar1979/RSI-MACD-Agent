@@ -390,46 +390,112 @@ def evaluate(picks=None):
 _run_lock = threading.Lock()
 
 
-VERDICT_MIN_TRADES = 75     # finished trades needed before the verdict judges anything
-VERDICT_GOAL_TRADES = 100
-DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
+# ---------------------------------------------------------------- verdict (rule set 20 Dec 2026)
+# The decision between the live score and trees + surprise rests on the 9-year backtest (about 430
+# weeks). research/reports/phase4_verdict_power.md showed a few months of live trades can't settle it
+# (the old "75 trades, more money and no more deep losers" rule picked the better list only 44% of the
+# time). Live tracking is now a SAFETY CHECK with two parts:
+#   1. Match check (weekly, `daily_job.py parity`): the tracked trees + surprise list is rebuilt from
+#      price history the way the backtest does it; at least PARITY_MIN_SAME of the 15 picks must match.
+#   2. Disaster stop (monthly issue + ML tab card): over the last STOP_WEEKS finished weeks, trees +
+#      surprise must not trail the live score by more than STOP_GAP_RS per 100 trades, or have
+#      STOP_DEEP_PER_100 more deep losers per 100. Both limits are what happened in only 1 in 10
+#      20-week spells of 2018 - Sep 2026 (+8% exit, like the tracking).
 VERDICT_NAMES = {"live": "Live score", "blend_70": "Live 70 / ML 30", "blend_50": "Live 50 / ML 50",
                  "dip_weighted": "New: weighted", "dip_trees_eps": "New: trees + surprise"}
+CHECKED = "dip_trees_eps"
+DEEP_LOSS = -0.15           # a finished trade down more than 15% (after charges)
+STOP_WEEKS = 20
+STOP_GAP_RS = -4900         # Rs per 100 trades of Rs 10,000, trees + surprise minus live
+STOP_DEEP_PER_100 = 3.0     # extra deep losers per 100 trades
+PARITY_MIN_SAME = 12        # of the 15 picks
 
 
 def verdict_numbers(detail):
-    """Per-variant finished-trade stats (from evaluate()'s detail) for the verdict card / monthly report."""
+    """Per-list finished-trade stats, plus the disaster-stop numbers over the last STOP_WEEKS weeks."""
     out = {}
-    if detail is None or detail.empty or not {"variant", "window_done", "net_ret"} <= set(detail.columns):
-        detail = pd.DataFrame(columns=["variant", "window_done", "net_ret"])
+    if detail is None or detail.empty or not {"variant", "window_done", "net_ret", "scan_date"} <= set(detail.columns):
+        detail = pd.DataFrame(columns=["variant", "window_done", "net_ret", "scan_date"])
+    done = detail[detail["window_done"] == True]  # noqa: E712 (NaN-safe)
     for v in VERDICT_NAMES:
-        g = detail[(detail["variant"] == v) & (detail["window_done"] == True)]  # noqa: E712 (NaN-safe)
+        g = done[done["variant"] == v]
         n = len(g)
         deep = int((g["net_ret"] < DEEP_LOSS).sum()) if n else 0
-        out[v] = {"n": n,
+        out[v] = {"n": n, "weeks": int(g["scan_date"].nunique()),
                   "rs_per_100": float(g["net_ret"].mean() * 1e6) if n else None,
-                  "deep": deep,
-                  "deep_per_100": deep / n * 100 if n else None}
+                  "deep": deep, "deep_per_100": deep / n * 100 if n else None}
+    # weeks where both lists have finished trades; the most recent STOP_WEEKS of them
+    wk = {v: done[done["variant"] == v].groupby("scan_date")["net_ret"].agg(
+        m="mean", deep=lambda x: (x < DEEP_LOSS).mean()) for v in ("live", CHECKED)}
+    both = wk["live"].join(wk[CHECKED], lsuffix="_l", rsuffix="_t", how="inner").sort_index().tail(STOP_WEEKS)
+    out["stop"] = {"weeks": len(both),
+                   "gap_rs": float((both["m_t"] - both["m_l"]).mean() * 1e6) if len(both) else None,
+                   "deep_diff": float((both["deep_t"] - both["deep_l"]).mean() * 100) if len(both) else None}
     return out
 
 
 def verdict_text(nums):
-    """(resolved_count, plain-language verdict) for verdict_numbers() output."""
-    # The new rankings started later (Dec 2026); the count follows the original lists.
-    resolved = min(x["n"] for v, x in nums.items() if v not in NEW_RANKINGS)
-    if resolved < VERDICT_MIN_TRADES:
-        return resolved, (f"⏳ Collecting data (need {VERDICT_MIN_TRADES}+ finished trades). "
-                          "A trade finishes 63 trading days (about 3 months) after its scan.")
-    live = nums["live"]
-    winners = [VERDICT_NAMES[v] for v in ("blend_70", "blend_50") + NEW_RANKINGS
-               if nums[v]["n"] >= VERDICT_MIN_TRADES
-               and nums[v]["rs_per_100"] > live["rs_per_100"] and nums[v]["deep_per_100"] < live["deep_per_100"]]
-    if winners:
-        return resolved, (f"✅ {' and '.join(winners)} beat{'s' if len(winners) == 1 else ''} the live score on "
-                          "BOTH net profit and fewer deep losers. Worth considering - but check it holds as "
-                          "more trades finish.")
-    return resolved, ("❌ No other list beats the live score on BOTH net profit and fewer deep losers. "
-                      "Keep using the live score alone.")
+    """(finished weeks counted, plain-language verdict) for verdict_numbers() output."""
+    st = nums["stop"]
+    if st["weeks"] < STOP_WEEKS:
+        return st["weeks"], (f"⏳ Safety check starts after {STOP_WEEKS} finished weeks of trees + surprise "
+                             f"({st['weeks']} so far). A week's trades finish 63 trading days (about 3 months) "
+                             "after its scan. The choice of list rests on the 9-year backtest, not on these weeks.")
+    bad = []
+    if st["gap_rs"] < STOP_GAP_RS:
+        bad.append(f"it trailed the live score by ₹{-st['gap_rs']:,.0f} per 100 trades "
+                   f"(limit ₹{-STOP_GAP_RS:,})")
+    if st["deep_diff"] > STOP_DEEP_PER_100:
+        bad.append(f"it had {st['deep_diff']:.1f} more deep losers per 100 trades (limit {STOP_DEEP_PER_100:g})")
+    if bad:
+        return st["weeks"], ("🛑 Disaster stop: over the last 20 finished weeks " + " and ".join(bad) +
+                             ". Results this bad came in fewer than 1 in 10 such spells in 9 years. Something may be broken: "
+                             "use the live score (SCORE_V2_ENABLED = False) until it is checked.")
+    return st["weeks"], (f"✅ Within its normal range over the last {STOP_WEEKS} finished weeks "
+                         f"(₹{st['gap_rs']:+,.0f} per 100 trades vs the live score, "
+                         f"{st['deep_diff']:+.1f} deep losers per 100). No action needed.")
+
+
+def parity_check(weeks=4):
+    """
+    Match check: rebuild the trees + surprise list for the last `weeks` logged weeks (first scan of
+    each week) the way the backtest does it - every stock's prices cut at the scan date, the same
+    code - and count how many of the logged 15 picks come out again. Returns a list of dicts.
+    Uses the day's final prices, so a scan run while the market was open can differ a little.
+    """
+    p = db_handler.get_shadow_picks()
+    if p.empty:
+        return []
+    p = p[p["variant"] == CHECKED].copy()
+    if p.empty:
+        return []
+    p["scan_date"] = pd.to_datetime(p["scan_date"])
+    first = p.groupby(p["scan_date"].dt.to_period("W"))["scan_date"].min()
+    dates = sorted(first)[-weeks:]
+    tickers = [t for t in config.SCAN_CANDIDATES if t not in config.GOLD_SILVER_TICKERS]
+    with ThreadPoolExecutor(max_workers=config.SCAN_MAX_WORKERS) as ex:
+        full = {t: f for t, f in zip(tickers, ex.map(lambda t: ta_engine.fetch_data(t, period="2y"), tickers))
+                if f is not None}
+    orig = ta_engine.fetch_data, ta_engine.is_market_open
+    out = []
+    try:
+        for d in dates:
+            cut = {}
+            for t, f in full.items():
+                x = f[f.index.normalize() <= d]
+                if len(x) and x.index[-1].normalize() == d:
+                    cut[t] = x
+            ta_engine.fetch_data = lambda t, *a, **k: cut.get(t)
+            ta_engine.is_market_open = lambda: False
+            snap = build_snapshot()   # the full scan list, so the under-Rs 100 rule applies as live
+            got = _new_rankings(snap).get(CHECKED) if not snap.empty else None
+            logged = set(p.loc[p["scan_date"] == d, "ticker"])
+            same = len(logged & set(got["ticker"])) if got is not None else 0
+            out.append({"scan_date": str(d.date()), "logged": len(logged), "same": same,
+                        "ok": same >= min(PARITY_MIN_SAME, len(logged))})
+    finally:
+        ta_engine.fetch_data, ta_engine.is_market_open = orig
+    return out
 
 
 def _safe_log(**kwargs):

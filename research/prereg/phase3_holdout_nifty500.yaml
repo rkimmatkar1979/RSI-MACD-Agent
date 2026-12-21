@@ -1,0 +1,17 @@
+name: phase3_holdout_nifty500
+date: 2026-12-19
+kind: validation of an existing ranking on stocks it never learned from (not a new idea; not counted)
+question: Does trees + surprise still beat the live score on Nifty 500 stocks that are NOT in the 250?
+
+universe: on each test date, Nifty 500 members that are not Nifty 100 / Midcap 150 members that day
+  (point-in-time lists). Prices: Yahoo, or NSE bhavcopy (split/bonus adjusted) for the 80 Yahoo lacks.
+  Same fixes as Phase 2 D: +8.5% exit, real sectors, fixed results dates.
+scoring: the live score computed among these stocks only (their own sector averages); model inputs ranked
+  within their own dip pool each date; market-wide inputs (breadth, market trend) copied from the 250's rows.
+models: the year-by-year trees + surprise models of baseline D, trained ONLY on the 250 (gap 110 days),
+  applied to these stocks. Nothing is fit on them.
+period: 2018 - Sep 2026.
+compare (research/harness.py): trees top 15 (dip pool) vs live score top 15 (score >= 20), both among these
+  stocks; all harness numbers, by period and normal / weak weeks.
+pass: same bar as always (+₹2,000 per 100 trades, z >= 3.05, every period better, no more deep losers).
+  Passing here = the ranking carries over to stocks it never saw. Failing = it may have learned the 250's quirks.

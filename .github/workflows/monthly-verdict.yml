@@ -1,6 +1,6 @@
-# On the 1st of each month: is live + ML beating the live score yet?
+# On the 1st of each month: the safety check of trees + surprise vs the live score (rule set 20 Dec 2026).
 # Posts the numbers as a new GitHub issue, which GitHub emails to you.
-name: Monthly ML verdict
+name: Monthly ML safety check
 
 on:
   schedule:
@@ -30,4 +30,4 @@ jobs:
       - name: Post as an issue
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh issue create --title "ML verdict - $(date +'%b %Y')" --body-file verdict.md
+        run: gh issue create --title "ML safety check - $(date +'%b %Y')" --body-file verdict.md

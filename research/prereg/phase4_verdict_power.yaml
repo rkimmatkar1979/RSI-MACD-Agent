@@ -1,0 +1,33 @@
+name: phase4_verdict_power
+date: 2026-12-19
+kind: report only (how reliable is the March 2027 verdict rule?). Not counted in the ledger: nothing is adopted.
+
+current_rule (ml/shadow_picks.verdict_text): after 75 finished trades (5 weekly scans x 15 picks), a list "wins"
+  if its ₹ per 100 trades is higher than the live score's AND its deep losers (< -15%) per 100 are strictly fewer.
+
+data: Phase 2 baseline D (+8.5%, all data fixes), 2018 - Sep 2026, one test date per week, top 15 per list.
+  A = trees + surprise (the list the verdict is meant to find), B = live score (score >= 20).
+
+method:
+  - Live tracking sees consecutive weeks, so windows are consecutive weeks (week clustering kept).
+  - Every possible start week; window lengths 5, 10, 20, 40 weeks (75, 150, 300, 600 trades per list).
+  - Power: share of windows where the rule picks A (A is better over the full 9 years: +₹7.6k, z 3.3 at +8%).
+  - False alarm: the same rule when there is no real difference. Null built by swapping A and B within each
+    week at random (keeps the week clustering, removes any real edge); 2,000 random swaps.
+  - Also: the same rule with "no more deep losers" (<=) instead of "strictly fewer" (<).
+
+candidate_better_rules (scored the same way, power and false alarm, at 5/10/20/40 weeks):
+  R1 current rule (<), R2 current rule with <=,
+  R3 paired weekly differences: switch if the mean weekly difference > 0 and its t-statistic > 1.0,
+  R4 "nothing broke" check: switch unless the live difference is below the bottom 10% of what history says a
+     window of that length gives (keeps the backtest as the main evidence; live data only has to not contradict it).
+
+decision_rule: none (report and a suggestion only).
+
+amendment_1 (19 Dec 2026, added AFTER seeing R1-R4 on the December +8% data, so labelled as such):
+  idea: judge on every dip in the pool each week (~100), not only the 15 picks, by how well each list's ranking
+    orders the whole pool. Needs the app to log the full dip pool's predictions every scan (it logs only top 15).
+  R5: paired weekly difference in rank link (trees minus live score, Spearman with the result over the whole dip
+      pool); switch if its mean over the window > 0 and t > 1.0.
+  R6: paired weekly difference in "top third minus bottom third" ₹ of the pool by each ranking; same switch test.
+  null for R5/R6: trees' predictions shuffled within each week (a broken model), 200 shuffles.

@@ -5,7 +5,8 @@ the failed run - no extra accounts or passwords needed.
 
     python daily_job.py scan            # after-close daily scan + health check
     python daily_job.py backup <dir>    # dump every database table to CSV
-    python daily_job.py verdict <file>  # ML verdict report (markdown) for the monthly issue
+    python daily_job.py verdict <file>  # monthly safety check (markdown) for the monthly issue
+    python daily_job.py parity          # weekly match check: tracked trees + surprise list vs the backtest code
     python daily_job.py funds           # download every mutual fund category and save it to the database
 
 The scan runs the exact same pipeline as the app's "Run Full Scan Now"
@@ -152,14 +153,16 @@ def cmd_backup(out_dir):
 def cmd_verdict(out_file):
     if not _require_cloud_db():
         return 1
-    from ml.shadow_picks import VERDICT_GOAL_TRADES, VERDICT_NAMES, evaluate, verdict_numbers, verdict_text
+    from ml.shadow_picks import STOP_WEEKS, VERDICT_NAMES, evaluate, verdict_numbers, verdict_text
     _, detail = evaluate()
     nums = verdict_numbers(detail)
-    resolved, verdict = verdict_text(nums)
-    lines = ["Monthly check of the live score vs the live + ML blends, on trades logged since tracking "
-             "started (same rules as the backtest: buy next open, sell at +8%, else close after 63 "
-             "trading days).", "",
-             f"**Completed trades: {resolved} / {VERDICT_GOAL_TRADES}**", "",
+    weeks, verdict = verdict_text(nums)
+    lines = ["Monthly safety check of the tracked lists, on trades logged since tracking started (same rules "
+             "as the backtest: buy next open, sell at +8%, else close after 63 trading days). Which list to "
+             "use is decided on the 9-year backtest; this only checks that trees + surprise isn't doing far "
+             "worse than it ever did in the past.", "",
+             f"**Finished weeks: {min(weeks, STOP_WEEKS)} / {STOP_WEEKS}**", "",
+             f"**Safety check:** {verdict}", "",
              "| List | Finished trades | Net profit per 100 trades (₹10k each) | Deep losers (>15% down) |",
              "|---|---|---|---|"]
     for v, label in VERDICT_NAMES.items():
@@ -167,12 +170,30 @@ def cmd_verdict(out_file):
         money = f"₹{x['rs_per_100']:,.0f}" if x["rs_per_100"] is not None else "—"
         deep = f"{x['deep']} ({x['deep_per_100']:.1f} per 100)" if x["n"] else "—"
         lines.append(f"| {label} | {x['n']} | {money} | {deep} |")
-    lines += ["", f"**Verdict:** {verdict}"]
     md = "\n".join(lines)
     with open(out_file, "w", encoding="utf-8") as f:
         f.write(md)
     _summary(md)
     return 0
+
+
+def cmd_parity():
+    """Weekly match check: the tracked trees + surprise lists, rebuilt the backtest's way, must match."""
+    if not _require_cloud_db():
+        return 1
+    from ml.shadow_picks import PARITY_MIN_SAME, parity_check
+    res = parity_check()
+    if not res:
+        _summary("## Match check\nNo trees + surprise lists logged yet - nothing to check.")
+        return 0
+    lines = [f"- {'✅' if r['ok'] else '❌'} {r['scan_date']}: {r['same']} of {r['logged']} picks match" for r in res]
+    bad = [r for r in res if not r["ok"]]
+    note = ("All match." if not bad else
+            f"❌ Fewer than {PARITY_MIN_SAME} of 15 picks match on {len(bad)} date(s): the live list and the "
+            "backtest code disagree (a data or code problem). Check before trusting trees + surprise. "
+            "A scan run while the market was open can explain 1-2 differences, not more.")
+    _summary("## Match check: trees + surprise, live vs backtest code\n" + "\n".join(lines) + "\n\n" + note)
+    return 0 if not bad else 1
 
 
 def cmd_funds():
@@ -192,6 +213,8 @@ if __name__ == "__main__":
         sys.exit(cmd_backup(sys.argv[2]))
     if cmd == "verdict" and len(sys.argv) > 2:
         sys.exit(cmd_verdict(sys.argv[2]))
+    if cmd == "parity":
+        sys.exit(cmd_parity())
     if cmd == "funds":
         sys.exit(cmd_funds())
     print(__doc__)

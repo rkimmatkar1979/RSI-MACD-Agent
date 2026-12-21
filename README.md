@@ -17,7 +17,7 @@ It scans the **Nifty 100 + Nifty Midcap 150** (about 250 stocks) on **daily cand
 | 💰 **Mutual Funds** | Compare any AMFI fund, returns calculator, exit loads, fund overlap check |
 | 🧭 **Portfolio Analyzer** | Mutual-fund portfolio check-up, next-investment plan, AI review |
 | 🎯 **Custom Analysis** | Score any NSE stock on demand, with an AI write-up |
-| 🤖 **ML Predictions** | Experimental models and the verdict card: live score vs the tracked alternatives |
+| 🤖 **ML Predictions** | Experimental models and the safety check card: live score vs the tracked alternatives |
 
 ## How the score works (out of 100)
 
@@ -84,7 +84,8 @@ The stock shortlist works without an AI key; only the AI write-ups need it.
 |---|---|
 | `daily-scan.yml` | Runs the scan, AI commentary and tracking each trading day (`python daily_job.py`) |
 | `weekly-backup.yml` | Backs up trading tables (no tables holding emails) |
-| `monthly-verdict.yml` | Writes the live-vs-tracked verdict |
+| `weekly-parity.yml` | Checks the tracked trees + surprise list matches the backtest code |
+| `monthly-verdict.yml` | Monthly safety check of trees + surprise vs the live score |
 
 They need the same settings added as repository secrets.
 
@@ -100,7 +101,7 @@ They need the same settings added as repository secrets.
 | `config.py` | All settings and the stock universe |
 | `ai_analyst.py` | AI write-ups (any OpenAI-compatible API) |
 | `db_handler.py` | SQLite / Turso storage |
-| `daily_job.py` | Command-line jobs for GitHub Actions (scan, backup, verdict) |
+| `daily_job.py` | Command-line jobs for GitHub Actions (scan, backup, verdict, parity) |
 | `mutual_funds.py`, `mf_portfolio.py`, `mf_holdings.py` | Mutual Funds and Portfolio Analyzer |
 | `ml/dip_rank.py` | The new dip rankings (weighted, trees + earnings surprise) and market breadth |
 | `ml/shadow_picks.py` | Daily tracking of the alternative lists and their results |

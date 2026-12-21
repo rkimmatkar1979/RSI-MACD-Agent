@@ -237,7 +237,10 @@ In past data, the 15 picks typically scored **60 to 70** (lowest about 42, highe
 - The page still shows one Score, ranked by it. The stock panel adds a line like "Score v2: #4 of today's 175 dips · old Score 30/100". The plain reasons and the breakdown bars still show the old Score's RSI / MACD / Fib / swing / sector points, so the setup can still be read.
 - **Safety:** if the model, the earnings data (needed for at least half the stocks) or anything else fails, the scan uses the normal Score by itself.
 - **Why:** 10-year backtest 2018 – Sep 2026: ₹18,470 vs ₹13,631 per 100 trades of ₹10,000 for the current Shortlist, with more winners (69 vs 65 per 100). It lost in 2018, its first test year.
-- **Decision rule (set 17 Dec 2026):** once trees + surprise has 75+ finished live trades in the ML tab's verdict card (around March 2027), switch it on if it made more money than the current Score **and** had no more deep losers (>15% down). Otherwise keep the current Score. To switch: set `SCORE_V2_ENABLED = True` and push.
+- **Decision rule (changed 20 Dec 2026; replaces the March 2027 "75 trades" race):** whether to switch rests on the **9-year backtest** (about 430 weeks), because a few months of live trades can't settle it: the old rule (switch if trees + surprise made more money with no more deep losers after 75 live trades) picked the truly better list only 44% of the time, and a third of the time it would have picked a list with no edge (`research/reports/phase4_verdict_power.md`). Live tracking is now a **safety check** only, with two parts:
+  1. **Weekly match check** (`weekly-parity.yml`, Saturday): the last 4 weeks' tracked trees + surprise lists are rebuilt from price history the way the backtest does it. At least 12 of the 15 picks must match, or the run fails and GitHub emails you. First run (17 Dec 2026 list): 14 of 15 matched.
+  2. **Disaster stop** (ML tab card and the monthly issue): once trees + surprise has 20 finished weeks, if over the last 20 it trails the live score by more than **₹4,900 per 100 trades** or has **3+ more deep losers per 100 trades**, switch back to the live score (`SCORE_V2_ENABLED = False`) until it is checked. Results that bad came in fewer than 1 in 10 of the 20-week spells in 2018 – Sep 2026.
+  - Latest backtest (Phase 2, all data fixes, +8.5% exit): ₹17,601 vs ₹10,871 per 100 trades for the live score, fewer deep losers (9.0 vs 10.2 per 100), ahead in 4 of 5 periods but behind in 2018; z 2.59, under the 3.05 pass bar. To switch: set `SCORE_V2_ENABLED = True` and push.
 - **First check (17 Dec 2026):** one real scan with it on ranked 175 dips with earnings data for 97% of stocks. 12 of its 15 picks matched the tracked trees + surprise list; the other 3 differ only because of the Shortlist rules. It shared just 1 stock with the normal Score's list that day.
 
 ---
@@ -342,7 +345,7 @@ A check-up for the mutual funds someone already holds, and where their next mone
 Pick 5–15 stocks of your choice and get the same AI write-up for them. Past analyses can be reopened or deleted.
 
 ### 🤖 ML Predictions tab (experimental, admins only)
-- **🏁 Verdict card at the top**, from the live shadow-tracking log: Completed Trades out of 100, and for Live, 70/30 and 50/50 the net profit per 100 trades of ₹10,000 and the number of **deep losers** (finished more than 15% down). Until 75 trades have finished it says "⏳ Collecting data". After that it says whether 70/30 or 50/50 beats Live on **both** profit and fewer deep losers.
+- **🏁 Safety check card at the top** (since 20 Dec 2026; it replaced the verdict card), from the live shadow-tracking log: finished weeks out of 20, the disaster-stop result for trees + surprise (section 6, Score v2), and for every tracked list the net profit per 100 trades of ₹10,000 and the number of **deep losers** (finished more than 15% down). Until 20 weeks have finished it says "⏳ Safety check starts after 20 finished weeks"; then ✅ within its normal range, or 🛑 disaster stop.
 - A separate machine-learning model that predicts each stock's chance of rising.
 - It is **not part of the score** and doesn't affect the shortlist.
 - It has a live paper-trading log to check whether its predictions come true.
@@ -356,18 +359,19 @@ Pick 5–15 stocks of your choice and get the same AI write-up for them. Past an
   5. **New dip ranking: weighted** and 6. **New dip ranking: trees + earnings surprise** (since December 2026; section 10D). They also fetch each stock's quarterly-results dates and earnings surprises from Yahoo (needs the `lxml` package), which adds about a minute to the background run. If they fail, the other four lists are still recorded.
 - **ML-2** is a small tree-based model (`ml/models/shadow_ml2_trees.json`) trained on the 2022–2026 backtest to predict each dip's money result. It only ranks stocks at least 5% below their 90-day high.
 - **Why:** these versions looked promising in backtests but weren't proven. Tracking them on new data settles it.
-- **The Shortlist is not affected.** The 70/30 list and the two new rankings are shown read-only in the Shortlist tab's "Tracked picks" box. The ML tab's verdict card has a column for each; the new rankings are only judged once they have 75+ finished trades of their own (about 3 months after the others started).
+- **The Shortlist is not affected.** The 70/30 list and the two new rankings are shown read-only in the Shortlist tab's "Tracked picks" box. The ML tab's safety check card has a column for each; only trees + surprise is checked against the disaster-stop limits.
 - **Results:** the "Load shadow-tracking results" button, or `python -m ml.shadow_picks --report`. Judge on the "finished" trades, those whose full 63-day window has passed.
 - Code: `ml/shadow_picks.py`, hooked in `scheduler.run_pipeline`.
 
 ### 7B. Hands-free running (GitHub Actions)
-Three scheduled jobs in `.github/workflows/`, all running `daily_job.py`. The daily scan only runs on its schedule when `DAILY_AUTO_SCAN = True` in `config.py` (currently **False**); its "Run workflow" button always works. The backup and verdict jobs aren't affected by the switch. A job that finds a problem fails, and GitHub emails the repository owner about the failed run.
+Four scheduled jobs in `.github/workflows/`, all running `daily_job.py`. The daily scan only runs on its schedule when `DAILY_AUTO_SCAN = True` in `config.py` (currently **False**); its "Run workflow" button always works. The backup, match check and safety check jobs aren't affected by the switch. A job that finds a problem fails, and GitHub emails the repository owner about the failed run.
 
 | Job | When | What it does |
 |---|---|---|
 | **Daily scan** (`daily-scan.yml`) | Mon–Fri, about 16:30 IST | Runs the full scan, exactly like "Run Full Scan Now", and waits for the ML tracking to finish. **Fails (→ email)** if fewer than 245 of 252 stocks load, ML-2 doesn't finish, or the shortlist is empty. The run's page shows today's top 15 with close, +8.5% target and Combined #. Can also be started by hand ("Run workflow"). |
 | **Weekly backup** (`weekly-backup.yml`) | Sunday 09:00 IST | Copies the trading-data tables (scans, signals, sector trends, AI text, ML predictions, shadow tracking) to CSV files, kept 90 days. Download from the run's page under "Artifacts". Tables are read 500 rows at a time; if one table fails, the others are still saved and the run page names the failed table and its error. Tables with email addresses (logins, usage events, watchlists, custom analyses) are left out, because the repository is public. |
-| **Monthly ML verdict** (`monthly-verdict.yml`) | 1st of the month | Posts the verdict-card numbers as a new GitHub issue, which GitHub emails to you. |
+| **Weekly match check** (`weekly-parity.yml`) | Saturday 09:30 IST | Rebuilds the last 4 weeks' tracked trees + surprise lists the way the backtest does it. **Fails (→ email)** if fewer than 12 of 15 picks match on any of those days. |
+| **Monthly ML safety check** (`monthly-verdict.yml`) | 1st of the month | Posts the safety-check card's numbers (disaster stop, every tracked list) as a new GitHub issue, which GitHub emails to you. |
 
 **Needs, in GitHub → Settings → Secrets and variables → Actions:** `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (required: the jobs refuse to run without the cloud database, since a local file would vanish after the run), plus `LLM_API_KEY`, `LLM_API_URL` and `LLM_MODEL` for the AI write-ups (optional). The online app must use the same Turso database to see the results.
 
@@ -558,7 +562,7 @@ Percentile scoring (rule-based) over the whole backtest:
 | Live score | Current weights (MACD 30 / Swing 30 / RSI 25 / Fib 10 / Sector 5) **with the Fib direction fix**. Top 15 + Gold/Silver. Unchanged by ML. |
 | Stock universe | Nifty 100 + Midcap 150 (NSE lists as of 8 Dec 2026) |
 | Tracked picks box | Shortlist tab, read-only: Live 70% + ML-2 30%, New: weighted and New: trees + surprise top 15s next to the Shortlist |
-| Shadow tracking | Records live, 70/30, 50/50, percentile and the two new dip rankings' top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's verdict card and expander |
+| Shadow tracking | Records live, 70/30, 50/50, percentile and the two new dip rankings' top 15s after each full scan, plus the full 70/30 ranking (`shadow_ranks`) and each run's status (`shadow_runs`); results in the ML tab's safety check card and expander |
 | Running | Automatic daily scans **switched off** (`DAILY_AUTO_SCAN = False`); the owner scans by hand. Weekly backup and monthly verdict run via GitHub Actions (section 7B) |
 | Decision point | After about 3–6 months of finished trades, compare live vs 70/30 vs 50/50 vs percentile vs the two new dip rankings on the "finished" columns. Switch the Shortlist only if one is clearly ahead. |
 
@@ -636,7 +640,7 @@ A week is **weak** when fewer than 40% of the 250 stocks are above their 200-day
   - *Size / government:* direction picked on 2016–18 (Midcap 150 and private both better), judged on 2019 – Sep 2026: favour midcaps −₹455; favour private +₹815 (z 1.20). PSU dips made ₹10,472 vs ₹16,536 for private ones, with more deep losers (10.7 vs 8.2).
   - *Cash-rich* (almost no debt, investments ≥ borrowings): did *worse* (₹13,058 vs ₹16,947); +10 points −₹1,322.
   - *March buying* (2× money on March dates, the year-end selling idea): March buys made ₹38,284 per 100 trades vs ₹14,996 on other dates, better in 8 of 10 years (z 2.20; trees + surprise z 2.94), but worse in 2017 and badly in March 2020 (−₹56,198 vs other dates). 14 of the 40 March dates were already weak-market weeks; in normal weeks only, z 0.33. Below the bar. Seen while checking, not a rule: buys in **December – February** were the weakest months on both lists (−₹4,000 to −₹17,000 per 100 trades in normal weeks).
-- **Does a higher Score mean a better pick?** (19 Dec 2026, information; Shortlist with today's rules, 2016 – Sep 2026). Comparing ranks on the **same day**: the Score's top 5 made ₹15,827 per 100 trades, ranks 6–10 ₹15,681, ranks 11–15 ₹18,895 (top 5 behind ranks 11–15 in 4 of 6 periods). By Score band, picks scoring 70+ in normal weeks did worst (₹4,851, 60 of 100 reached +8%). **The Score doesn't rank the dips it picks.** Trees + surprise does: its top 10 made ~₹20,300 vs ₹15,923 for its ranks 11–15 (normal weeks ₹13,400 vs ₹6,621), top 5 ahead in 4 of 5 periods (not 2018). Another reason to watch the Score v2 decision (live trades finish from about March 2027).
+- **Does a higher Score mean a better pick?** (19 Dec 2026, information; Shortlist with today's rules, 2016 – Sep 2026). Comparing ranks on the **same day**: the Score's top 5 made ₹15,827 per 100 trades, ranks 6–10 ₹15,681, ranks 11–15 ₹18,895 (top 5 behind ranks 11–15 in 4 of 6 periods). By Score band, picks scoring 70+ in normal weeks did worst (₹4,851, 60 of 100 reached +8%). **The Score doesn't rank the dips it picks.** Trees + surprise does: its top 10 made ~₹20,300 vs ₹15,923 for its ranks 11–15 (normal weeks ₹13,400 vs ₹6,621), top 5 ahead in 4 of 5 periods (not 2018). Another reason to weigh the Score v2 decision (section 6).
 - **Insider buying** (19 Dec 2026): not testable. BSE's company filings record big holders crossing 5% / 2% thresholds (SEBI SAST Reg. 29) but not whether they bought or sold, and BSE's insider-trade database only loads inside its website; NSE's has refused automated access. Left open.
 - **News round 3** (17 Dec 2026, same BSE filings, routine ones such as trading-window notices left out; rules fixed beforehand). Was a big fall "explained" by a company filing? Among dips 5%+ below the 90-day high, per 100 trades: fell 4%+ on a day **with** a filing ₹18,675 (442 dips); fell 4%+ with **no** filing ₹25,899 (582 dips, 77 winners per 100); all dips ₹11,575; 3+ filings in 7 days ₹14,045 vs none ₹9,261. On the trees + surprise picks: preferring explained falls +₹3 (z 0.02); skipping unexplained falls −₹178; preferring news-heavy stocks −₹2,495 (z −2.30, worse in every period). **None passes; rejected.** Unexplained falls did *better*, the opposite of the idea.
 - **Five more tests** (2018 – Sep 2026, your 250; rules fixed beforehand). None passes:
@@ -683,7 +687,7 @@ All tests used the real index members on each date, results on the Nifty 100 + M
 | **Trees + earnings surprise** | ₹18,470 vs ₹10,834 for the live score; 69 winners per 100 vs 65; z 3.26 | Lost in 2018 |
 | **Weighted (ridge)** | ₹18,182; z 2.62 | Lost in 2018 and 2025–26 |
 
-Check the ML tab's verdict card after 2–3 months of live tracking before switching the Shortlist.
+Switching is decided on the backtest; the ML tab's safety check card only watches for a broken model (section 6, Score v2).
 
 ### ❌ Tested and rejected
 
@@ -804,8 +808,8 @@ All of these live in `config.py`. Secrets come from `.env` locally or Streamlit 
 | `fundamentals.py` | Company basics from yfinance and screener.in: description, ratios, debt / equity, P&L, cash flow, shareholding. `scan_ratios` / `ratios_for`: P/E, debt and profit for the bad-fundamentals points (`strategy.fundamentals_penalty`). Yahoo parts are cached a week only when Yahoo answered (until 18 Dec 2026 a blank answer was kept a week, leaving P/B, EPS and Profit Margin empty); P/B, EPS and Profit Margin fall back to screener.in's price, book value, P/E and last 4 quarters |
 | `db_handler.py` | Database: scans, signals, watchlist, users, custom analyses |
 | `scheduler.py` | Runs the full pipeline (scan → score → AI → save), the evening fallback auto-scan check and the scan locks |
-| `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` |
-| `.github/workflows/` | The three scheduled jobs (daily scan, weekly backup, monthly ML verdict) |
+| `daily_job.py` | Entry point for the scheduled jobs: `scan` (with health check), `backup <dir>`, `verdict <file>` (monthly safety check), `parity` (weekly match check) |
+| `.github/workflows/` | The four scheduled jobs (daily scan, weekly backup, weekly match check, monthly ML safety check) |
 | `mf_portfolio.py` | Portfolio Analyzer rules: mix vs target, weak/costly fund checks, next-investment split, course of action, and the text summary sent to the AI |
 | `mf_holdings.py` | What each fund owns (Capital Friends' monthly disclosure data), the overlap between fund pairs, the look-through to companies, and the overlap warnings for the course of action |
 | `mutual_funds.py` | Mutual Funds tab data: the full fund list from AMFI, NAVs, expense ratios, fund size, return windows, the in-process cache and background warm-up, and the "which fund leaves you with the most money" calculator. No Streamlit inside, so it can be tested alone |
